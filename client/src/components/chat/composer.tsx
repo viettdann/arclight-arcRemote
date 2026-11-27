@@ -9,6 +9,7 @@ import {
   type SessionRunState,
   type SessionSummary,
 } from '@arcremote/shared/api';
+import { isVersionAtLeast } from '@arcremote/shared/release';
 import type { SessionState } from '@arcremote/shared/session-reducer';
 import { keepPreviousData, type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -16,7 +17,11 @@ import {
   CameraIcon,
   CheckIcon,
   ChevronDownIcon,
-  CpuIcon,
+  FilePenIcon,
+  type LucideIcon,
+  MapIcon,
+  ShieldIcon,
+  ShieldOffIcon,
   ImageIcon,
   Loader2Icon,
   PlusIcon,
@@ -35,6 +40,7 @@ import {
   interruptSession,
   listMentions,
   listModels,
+  listMachines,
   qk,
   sendMessage,
   setModel,
@@ -83,7 +89,27 @@ const MODE_LABELS: Record<PermissionMode, string> = {
   dontAsk: "Don't ask",
   auto: 'Auto',
 };
+// The trigger's label; the menu keeps the full one.
+const MODE_SHORT_LABELS: Record<PermissionMode, string> = {
+  default: 'Ask',
+  acceptEdits: 'Accept edits',
+  plan: 'Plan',
+  bypassPermissions: 'Bypass',
+  dontAsk: "Don't ask",
+  auto: 'Auto',
+};
+// One icon per mode: below the container breakpoint the trigger shows nothing else.
+const MODE_ICONS: Record<PermissionMode, LucideIcon> = {
+  default: ShieldIcon,
+  acceptEdits: FilePenIcon,
+  plan: MapIcon,
+  bypassPermissions: ZapIcon,
+  dontAsk: ShieldOffIcon,
+  auto: ShieldCheckIcon,
+};
 const DEFAULT_MODE: PermissionMode = 'bypassPermissions';
+// The first arcremote whose message route reads `priority=now`.
+const SEND_NOW_SINCE = '1.1.0';
 // Only the modes that rarely stop for approval are offered; a session can still report the others.
 const MODE_OPTIONS: { mode: PermissionMode; description: string }[] = [
   { mode: 'bypassPermissions', description: 'Run every tool without asking' },
@@ -91,11 +117,11 @@ const MODE_OPTIONS: { mode: PermissionMode; description: string }[] = [
   { mode: 'acceptEdits', description: 'Edit files without asking, ask for the rest' },
 ];
 
-// Sizes follow MTC's composer: compact on a pointer, touch-sized on a coarse pointer.
-const TOOL_BUTTON = 'size-7 shrink-0 pointer-coarse:size-9';
-const MENU_ITEM = 'pointer-coarse:min-h-10';
+// The bar stays compact on touch too; the menu rows are what grow for a finger.
+const TOOL_BUTTON = 'size-6 shrink-0 [&_svg]:size-3.5';
+const MENU_ITEM = 'pointer-coarse:min-h-10 pointer-coarse:py-2.5 pointer-coarse:text-base';
 const PICKER_TRIGGER =
-  'h-6 min-w-0 shrink gap-1 rounded-md border px-2 font-normal text-muted-foreground text-xs pointer-coarse:h-9 [&_svg]:size-3.5 max-sm:[&>svg:last-child:not(:first-child)]:hidden';
+  'h-6 min-w-0 shrink gap-1 rounded-md border px-2 font-normal text-muted-foreground text-xs [&_svg]:size-3.5 max-sm:[&>svg:last-child:not(:first-child)]:hidden';
 // Used with `focusableWhenDisabled`, which disables through `aria-disabled`: a real `:disabled` child fades the whole input group.
 const SOFT_DISABLED = 'aria-disabled:pointer-events-none aria-disabled:opacity-50';
 
@@ -331,7 +357,7 @@ function ContextMeter({
         render={<button type="button" />}
         onClick={() => setOpen(true)}
         aria-label={`Context used: ${percent}%`}
-        className="flex h-7 shrink-0 items-center justify-center rounded-md px-1.5 pointer-coarse:h-9 text-muted-foreground text-xs tabular-nums outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+        className="flex h-6 shrink-0 items-center justify-center rounded-md px-1.5 text-muted-foreground text-xs tabular-nums outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
       >
         {percent}%
       </HoverCardTrigger>
@@ -414,6 +440,8 @@ interface Outgoing {
   rawText: string;
   images: DraftImage[];
   force: boolean;
+  /** Cuts the running turn instead of queueing after it. */
+  now: boolean;
 }
 
 function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onForked }: ComposerProps) {
@@ -596,7 +624,7 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
         });
         return { created: created.sessionId };
       }
-      await sendMessage(machineId, projectId, sessionId, message, outgoing.force);
+      await sendMessage(machineId, projectId, sessionId, message, { force: outgoing.force, now: outgoing.now });
       return { created: null };
     },
     onSuccess: ({ created }, outgoing) => {
@@ -629,10 +657,11 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
     },
   });
 
-  const canSend = !send.isPending && (text.trim() !== '' || images.length > 0);
-  const submit = () => {
+  const hasContent = text.trim() !== '' || images.length > 0;
+  const canSend = !send.isPending && hasContent;
+  const submit = (now = false) => {
     if (!canSend) return;
-    send.mutate({ text: text.trim(), rawText: text, images, force: false });
+    send.mutate({ text: text.trim(), rawText: text, images, force: false, now });
   };
 
   const addFiles = (files: File[]) => {
@@ -788,10 +817,15 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
   };
 
   const running = state.state === 'running' || state.state === 'requires_action';
+  const ModeIcon = MODE_ICONS[mode];
+  // Shares the sidebar's cached list; an older arcremote would quietly queue a `now` message.
+  const machines = useQuery({ queryKey: qk.machines, queryFn: listMachines });
+  const machineVersion = machines.data?.find((machine) => machine.id === machineId)?.version;
+  const canSendNow = machineVersion != null && isVersionAtLeast(machineVersion, SEND_NOW_SINCE);
 
   return (
     <div className="shrink-0 px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-      <div className="relative mx-auto w-full max-w-3xl min-w-0">
+      <div className="@container/composer relative mx-auto w-full max-w-3xl min-w-0">
         {showMenu ? (
           <SuggestionList
             id={listId}
@@ -853,7 +887,7 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
                   render={
                     <Button
                       variant="ghost"
-                      className={`${PICKER_TRIGGER} min-w-6 shrink-0 pointer-coarse:min-w-9`}
+                      className={`${PICKER_TRIGGER} min-w-6 shrink-0`}
                       aria-label="Attach an image"
                     />
                   }
@@ -876,13 +910,13 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
                   render={
                     <Button
                       variant="ghost"
-                      className={PICKER_TRIGGER}
+                      className={`${PICKER_TRIGGER} shrink-0`}
                       aria-label={`Permission mode: ${MODE_LABELS[mode]}`}
                     />
                   }
                 >
-                  {mode === 'bypassPermissions' ? <ZapIcon /> : <ShieldCheckIcon />}
-                  <span className="min-w-0 truncate max-sm:hidden">{MODE_LABELS[mode]}</span>
+                  <ModeIcon />
+                  <span className="hidden @lg/composer:inline">{MODE_SHORT_LABELS[mode]}</span>
                   <ChevronDownIcon />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent side="top" align="start" className="w-64">
@@ -914,7 +948,6 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
                     />
                   }
                 >
-                  <CpuIcon />
                   <span className="min-w-0 max-w-[16ch] truncate">{modelLabel}</span>
                   <ChevronDownIcon />
                 </DropdownMenuTrigger>
@@ -972,16 +1005,44 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
                   <SquareIcon />
                 </Button>
               ) : null}
-              <Button
-                size="icon"
-                disabled={!canSend}
-                focusableWhenDisabled
-                aria-label={send.isPending ? 'Sending' : 'Send'}
-                className={`${TOOL_BUTTON} ${SOFT_DISABLED}`}
-                onClick={submit}
-              >
-                {send.isPending ? <Loader2Icon className="animate-spin" /> : <ArrowUpIcon />}
-              </Button>
+              {!running || hasContent || send.isPending ? (
+                <Button
+                  size="icon"
+                  disabled={!canSend}
+                  focusableWhenDisabled
+                  aria-label={send.isPending ? 'Sending' : running ? 'Queue message' : 'Send'}
+                  className={`${TOOL_BUTTON} ${SOFT_DISABLED}`}
+                  onClick={() => submit()}
+                >
+                  {send.isPending ? <Loader2Icon className="animate-spin" /> : <ArrowUpIcon />}
+                </Button>
+              ) : null}
+              {running && hasContent && canSendNow ? (
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className={`${TOOL_BUTTON} ${SOFT_DISABLED} text-muted-foreground`}
+                        aria-label="Send options"
+                        disabled={!canSend}
+                        focusableWhenDisabled
+                      />
+                    }
+                  >
+                    <ChevronDownIcon />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent side="top" align="end" className="w-56">
+                    <DropdownMenuItem className={MENU_ITEM} onClick={() => submit(true)}>
+                      <span className="flex min-w-0 flex-col">
+                        <span className="truncate">Send now</span>
+                        <span className="truncate text-muted-foreground text-xs">Stop the turn and run this next</span>
+                      </span>
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : null}
             </div>
           </InputGroupAddon>
         </InputGroup>

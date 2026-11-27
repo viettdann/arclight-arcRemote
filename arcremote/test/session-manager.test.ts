@@ -22,11 +22,27 @@ class FakeProcess {
   private wake: (() => void) | undefined;
   private ended = false;
   closeCalls = 0;
+  /** Control calls, with user turns added by `recordSends`, in the order they happened. */
+  readonly calls: string[] = [];
+  backgroundRefused = false;
+  /** Runs inside `backgroundTasks`, before it settles. */
+  duringBackground: (() => void) | undefined;
 
   constructor(
     readonly options: Options,
     private readonly exitOnClose: boolean,
   ) {}
+
+  async backgroundTasks(): Promise<boolean> {
+    this.calls.push('background');
+    this.duringBackground?.();
+    if (this.backgroundRefused) throw new Error('background tasks are disabled');
+    return true;
+  }
+
+  async interrupt(): Promise<void> {
+    this.calls.push('interrupt');
+  }
 
   emit(message: Record<string, unknown>): void {
     this.queue.push({ session_id: SID, uuid: crypto.randomUUID(), ...message } as unknown as SDKMessage);
@@ -284,4 +300,87 @@ test('only the bypassPermissions variant of the canUseTool-shadowed warning is d
     'canUseTool will not be invoked for: Bash. Bare allowedTools entries auto-approve',
     'unrelated',
   ]);
+});
+
+type Live = Awaited<ReturnType<SessionManager['ensureLive']>>;
+
+// Logged as the turn is handed over, so a send is ordered against the control calls around it.
+function recordSends(live: Live, proc: FakeProcess): void {
+  live.log.subscribe((event) => {
+    if (event.type !== 'sdk' || event.message.type !== 'user') return;
+    const { priority } = event.message as { priority?: string };
+    proc.calls.push(`send:${priority ?? 'next'}`);
+  });
+}
+
+async function runningSession(manager: SessionManager, processes: FakeProcess[]) {
+  const live = await manager.ensureLive(DIR, SID, { create: { permissionMode: 'default' } });
+  live.send('work', []);
+  const proc = processes[0] as FakeProcess;
+  recordSends(live, proc);
+  return { live, proc };
+}
+
+function openRequest(proc: FakeProcess): void {
+  const canUseTool = proc.options.canUseTool as CanUseTool;
+  void canUseTool(
+    'Bash',
+    { command: 'ls' },
+    { signal: new AbortController().signal, toolUseID: 'toolu_1', requestId: 'req_1' },
+  );
+}
+
+test('sendNow on a running turn backgrounds its tools and sends at priority now', async () => {
+  const { manager, processes } = setup();
+  const { live, proc } = await runningSession(manager, processes);
+
+  await live.sendNow('change of plan', []);
+
+  expect(proc.calls).toEqual(['background', 'send:now']);
+  await manager.closeAll();
+});
+
+test('sendNow interrupts first when background tasks are disabled', async () => {
+  const { manager, processes } = setup();
+  const { live, proc } = await runningSession(manager, processes);
+  proc.backgroundRefused = true;
+
+  await live.sendNow('change of plan', []);
+
+  expect(proc.calls).toEqual(['background', 'interrupt', 'send:next']);
+  await manager.closeAll();
+});
+
+test('sendNow interrupts instead of a now cut while a permission request is open', async () => {
+  const { manager, processes } = setup();
+  const { live, proc } = await runningSession(manager, processes);
+  openRequest(proc);
+
+  await live.sendNow('change of plan', []);
+
+  expect(proc.calls).toEqual(['interrupt', 'send:next']);
+  await manager.closeAll();
+});
+
+test('sendNow interrupts when a permission request opens while tools are backgrounded', async () => {
+  const { manager, processes } = setup();
+  const { live, proc } = await runningSession(manager, processes);
+  proc.duringBackground = () => openRequest(proc);
+
+  await live.sendNow('change of plan', []);
+
+  expect(proc.calls).toEqual(['background', 'interrupt', 'send:next']);
+  await manager.closeAll();
+});
+
+test('sendNow on an idle session sends a plain turn', async () => {
+  const { manager, processes } = setup();
+  const live = await manager.ensureLive(DIR, SID, { create: { permissionMode: 'default' } });
+  const proc = processes[0] as FakeProcess;
+  recordSends(live, proc);
+
+  await live.sendNow('hello', []);
+
+  expect(proc.calls).toEqual(['send:next']);
+  await manager.closeAll();
 });

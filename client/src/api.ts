@@ -173,10 +173,20 @@ export const patchSession = (m: string, pid: string, sid: string, patch: PatchSe
 export const deleteSession = (m: string, pid: string, sid: string) =>
   api<OkResponse>(machinePath(m, M.session(pid, sid)), { method: 'DELETE' });
 
-export const sendMessage = (m: string, pid: string, sid: string, message: OutgoingMessage, force = false) =>
+export const sendMessage = (
+  m: string,
+  pid: string,
+  sid: string,
+  message: OutgoingMessage,
+  options: { force?: boolean; now?: boolean } = {},
+) =>
   api<SendMessageResponse>(machinePath(m, M.messages(pid, sid)), {
     method: 'POST',
-    body: messageForm(message, { force: force ? 'true' : undefined }),
+    body: messageForm(message, {
+      force: options.force ? 'true' : undefined,
+      // arcremote before 1.1.0 ignores it and queues the message after the turn.
+      priority: options.now ? 'now' : undefined,
+    }),
   });
 
 export const setPermissionMode = (m: string, pid: string, sid: string, mode: PermissionMode) =>

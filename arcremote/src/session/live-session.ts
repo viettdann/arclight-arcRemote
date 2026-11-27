@@ -201,7 +201,7 @@ export class LiveSession {
   }
 
   /** Appends the user turn to the log, hands it to the `Query` and returns its uuid. */
-  send(text: string, images: { mediaType: string; bytes: Uint8Array }[]): string {
+  send(text: string, images: { mediaType: string; bytes: Uint8Array }[], priority?: 'now'): string {
     this.assertLive();
     const uuid = crypto.randomUUID();
     const message = {
@@ -220,6 +220,7 @@ export class LiveSession {
       uuid,
       origin: { kind: 'human' },
       session_id: this.sessionId,
+      ...(priority ? { priority } : {}),
     } as SDKUserMessage;
     this.first ??= text;
     this.activityAt = Date.now();
@@ -229,6 +230,31 @@ export class LiveSession {
     this.log.append({ type: 'sdk', message });
     this.input.push(message);
     return uuid;
+  }
+
+  /** Cuts the running turn for this message, as Enter does in the CLI; returns its uuid. */
+  async sendNow(text: string, images: { mediaType: string; bytes: Uint8Array }[]): Promise<string> {
+    this.assertLive();
+    if (this.runState === 'idle') return this.send(text, images);
+    // A `now` cut leaves an open request's canUseTool promise hanging; only the interrupt settles it.
+    if (!this.hasPendingRequest && (await this.backgroundTasks())) {
+      // Read through the getter: the turn may have ended during the await, which narrowing cannot see.
+      if (this.state === 'idle') return this.send(text, images);
+      if (!this.hasPendingRequest) return this.send(text, images, 'now');
+    }
+    await this.interrupt();
+    return this.send(text, images);
+  }
+
+  /** Moves running tools to the background so they outlive a cut turn; false when the session disables background tasks. */
+  private async backgroundTasks(): Promise<boolean> {
+    try {
+      await this.query.backgroundTasks();
+      return true;
+    } catch (err) {
+      this.logLine(`arcremote-session: ${this.sessionId} could not background tasks: ${errorText(err)}`);
+      return false;
+    }
   }
 
   async interrupt(): Promise<void> {

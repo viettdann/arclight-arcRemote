@@ -11,6 +11,19 @@ export function isReleaseVersion(version: string): boolean {
   return /^\d+\.\d+\.\d+/.test(version);
 }
 
+/** Compares major.minor.patch only; a build that is not a release runs from source and counts as the newest. */
+export function isVersionAtLeast(version: string, min: string): boolean {
+  if (!isReleaseVersion(version)) return true;
+  const have = version.split(/[.-]/, 3).map(Number);
+  const want = min.split('.', 3).map(Number);
+  for (let i = 0; i < 3; i++) {
+    const a = have[i] ?? 0;
+    const b = want[i] ?? 0;
+    if (a !== b) return a > b;
+  }
+  return true;
+}
+
 export const ArcremoteManifest = z.object({
   version: z.string().regex(/^\d+\.\d+\.\d+$/),
   targets: z.partialRecord(

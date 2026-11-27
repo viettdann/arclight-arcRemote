@@ -257,10 +257,11 @@ export function sessionRoutes(deps: AppDeps): Hono {
     const form = await readForm(c);
     const text = formText(form, 'text') ?? '';
     const force = formText(form, 'force') === 'true';
+    const now = formText(form, 'priority') === 'now';
     const images = await readImages(form);
     if (text.trim() === '' && images.length === 0) throw invalid('The message is empty.');
     const live = await manager.ensureLive(project.path, sid, { force });
-    return c.json({ uuid: live.send(text, images) }, 202);
+    return c.json({ uuid: now ? await live.sendNow(text, images) : live.send(text, images) }, 202);
   });
 
   // On a live session the SDK decides the value; on a stopped web session the row carries it to the next start.
