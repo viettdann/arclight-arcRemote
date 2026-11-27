@@ -1,0 +1,43 @@
+import type { ModelInfo, SDKMessage, SessionMessage, SlashCommand } from '@anthropic-ai/claude-agent-sdk';
+
+export type RequestOutcome = 'allow' | 'allow_always' | 'deny' | 'answered' | 'cancelled';
+
+export interface PendingRequest {
+  requestId: string;
+  kind: 'approval' | 'question';
+  toolUseID: string;
+  toolName: string;
+  input: Record<string, unknown>;
+  title?: string;
+  displayName?: string;
+  description?: string;
+  decisionReason?: string;
+  defaultToNo?: boolean;
+  canAlwaysAllow: boolean;
+  agentID?: string;
+}
+
+export type LogEventBody =
+  | { type: 'history'; message: SessionMessage }
+  | { type: 'sdk'; message: SDKMessage }
+  | { type: 'capabilities'; commands: SlashCommand[]; terminalCommands: string[]; models: ModelInfo[] }
+  | { type: 'request'; request: PendingRequest }
+  | { type: 'request_resolved'; requestId: string; outcome: RequestOutcome }
+  | { type: 'reset' };
+
+export type LogEvent = { seq: number } & LogEventBody;
+
+/** The SSE frame id: `<epoch>:<seq>`. */
+export function formatEventId(epoch: string, seq: number): string {
+  return `${epoch}:${seq}`;
+}
+
+export function parseEventId(id: string): { epoch: string; seq: number } | null {
+  const at = id.lastIndexOf(':');
+  if (at <= 0) return null;
+  const tail = id.slice(at + 1);
+  if (!/^\d+$/.test(tail)) return null;
+  const seq = Number(tail);
+  if (!Number.isSafeInteger(seq)) return null;
+  return { epoch: id.slice(0, at), seq };
+}

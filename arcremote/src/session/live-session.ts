@@ -1,0 +1,480 @@
+import type { Database } from 'bun:sqlite';
+import type {
+  CanUseTool,
+  ModelInfo,
+  Options,
+  PermissionResult,
+  PermissionUpdate,
+  Query,
+  SDKMessage,
+  SDKUserMessage,
+  SlashCommand,
+  query as sdkQuery,
+} from '@anthropic-ai/claude-agent-sdk';
+import type { PermissionMode, ResolveRequestBody, SessionRunState } from '@arcremote/shared/api';
+import type { PendingRequest, RequestOutcome } from '@arcremote/shared/events';
+import { putThinkingSummary, setWebSessionModel, setWebSessionPermissionMode } from '../db';
+import type { SessionLog } from './session-log';
+import { ThinkingTracker } from './thinking';
+
+export type QueryFn = typeof sdkQuery;
+
+/** A failure the routes answer with `{ code, message }` and `status`; `message` is shown to the user as written. */
+export class SessionError extends Error {
+  constructor(
+    readonly code: string,
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'SessionError';
+  }
+}
+
+export interface LiveSessionOptions {
+  db: Database;
+  sessionId: string;
+  dir: string;
+  log: SessionLog;
+  /** `create` starts a new transcript under `sessionId`; `resume` continues the stored one. */
+  start: 'create' | 'resume';
+  permissionMode: PermissionMode;
+  model?: string | null;
+  claudeBin?: string;
+  clientApp: string;
+  query: QueryFn;
+  logLine?: (line: string) => void;
+}
+
+interface Pending {
+  request: PendingRequest;
+  input: Record<string, unknown>;
+  suggestions: PermissionUpdate[] | undefined;
+  settle: (outcome: RequestOutcome, result: PermissionResult) => void;
+}
+
+// The `prompt` of a streaming-input `Query`: user turns are pushed here and the CLI reads them as it becomes ready.
+class InputQueue implements AsyncIterable<SDKUserMessage> {
+  private readonly items: SDKUserMessage[] = [];
+  private wake: (() => void) | undefined;
+  private ended = false;
+
+  push(message: SDKUserMessage): void {
+    this.items.push(message);
+    this.wake?.();
+  }
+
+  end(): void {
+    this.ended = true;
+    this.wake?.();
+  }
+
+  async *[Symbol.asyncIterator](): AsyncGenerator<SDKUserMessage, void> {
+    while (true) {
+      const next = this.items.shift();
+      if (next !== undefined) {
+        yield next;
+        continue;
+      }
+      if (this.ended) return;
+      await new Promise<void>((resolve) => {
+        this.wake = resolve;
+      });
+      this.wake = undefined;
+    }
+  }
+}
+
+const CLOSE_WAIT_MS = 5_000;
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+export class LiveSession {
+  readonly sessionId: string;
+  readonly dir: string;
+  readonly log: SessionLog;
+  readonly startedAt = Date.now();
+  /** Resolves once the `Query` has ended and every pending request has been cancelled. */
+  readonly closed: Promise<void>;
+
+  private readonly db: Database;
+  private readonly query: Query;
+  private readonly input = new InputQueue();
+  private readonly pending = new Map<string, Pending>();
+  private readonly thinking = new ThinkingTracker();
+  private readonly logLine: (line: string) => void;
+  private runState: SessionRunState = 'idle';
+  private liveTasks = 0;
+  // Ambient tasks included: the viewer lists them too, so an exit must clear the list whenever it was not empty.
+  private listedTasks = 0;
+  private activityAt = Date.now();
+  private first: string | undefined;
+  // True from a send until its `result`: a process that dies in between leaves a turn the user must hear about.
+  private turnOpen = false;
+  private exited = false;
+  private commands: SlashCommand[] = [];
+  private models: ModelInfo[] = [];
+  private terminalCommands: string[] = [];
+  private resolveClosed: () => void = () => {};
+  private closeTimer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(options: LiveSessionOptions) {
+    this.sessionId = options.sessionId;
+    this.dir = options.dir;
+    this.log = options.log;
+    this.db = options.db;
+    this.logLine = options.logLine ?? (() => {});
+    this.closed = new Promise<void>((resolve) => {
+      this.resolveClosed = resolve;
+    });
+
+    const queryOptions: Options = {
+      cwd: options.dir,
+      ...(options.start === 'create' ? { sessionId: options.sessionId } : { resume: options.sessionId }),
+      ...(options.claudeBin ? { pathToClaudeCodeExecutable: options.claudeBin } : {}),
+      includePartialMessages: true,
+      forwardSubagentText: true,
+      perTaskStopAffordance: true,
+      canUseTool: this.canUseTool,
+      permissionMode: options.permissionMode,
+      allowDangerouslySkipPermissions: true,
+      thinking: { type: 'adaptive', display: 'summarized' },
+      toolConfig: { askUserQuestion: { previewFormat: 'markdown' } },
+      ...(options.model ? { model: options.model } : {}),
+      env: {
+        ...process.env,
+        CLAUDE_AGENT_SDK_CLIENT_APP: options.clientApp,
+        // The SDK swallows `session_state_changed` unless this is set, and `state` is read from those messages.
+        CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
+        // Without it most startup failures exit on stderr alone and no `result` carries `startup_failure_reason`.
+        CLAUDE_CODE_STARTUP_FAILURE_RESULTS: '1',
+      },
+      stderr: (data) => this.logLine(`claude ${this.sessionId}: ${data.trimEnd()}`),
+    };
+    this.query = options.query({ prompt: this.input, options: queryOptions });
+    void this.consume();
+    void this.announceCapabilities();
+  }
+
+  /** The text of the first message sent through this process; the session list shows it until the transcript exists. */
+  get firstText(): string {
+    return this.first ?? '';
+  }
+
+  get state(): SessionRunState {
+    return this.runState;
+  }
+
+  get hasPendingRequest(): boolean {
+    return this.pending.size > 0;
+  }
+
+  get hasLiveTasks(): boolean {
+    return this.liveTasks > 0;
+  }
+
+  /** When the session last did something: a send, a state change, a request raised or answered, a task change. */
+  get lastActivityAt(): number {
+    return this.activityAt;
+  }
+
+  /** True from `close()` or the process's exit on: the session takes no more work, though the manager may still hold it. */
+  get closing(): boolean {
+    return this.exited || this.closeTimer !== undefined;
+  }
+
+  /** Appends the user turn to the log, hands it to the `Query` and returns its uuid. */
+  send(text: string, images: { mediaType: string; bytes: Uint8Array }[]): string {
+    this.assertLive();
+    const uuid = crypto.randomUUID();
+    const message = {
+      type: 'user',
+      message: {
+        role: 'user',
+        content: [
+          ...images.map((image) => ({
+            type: 'image',
+            source: { type: 'base64', media_type: image.mediaType, data: Buffer.from(image.bytes).toString('base64') },
+          })),
+          { type: 'text', text },
+        ],
+      },
+      parent_tool_use_id: null,
+      uuid,
+      origin: { kind: 'human' },
+      session_id: this.sessionId,
+    } as SDKUserMessage;
+    this.first ??= text;
+    this.activityAt = Date.now();
+    this.turnOpen = true;
+    // The CLI reports `running` only once it picks the turn up; until then the session must not look idle.
+    if (this.runState === 'idle') this.runState = 'running';
+    this.log.append({ type: 'sdk', message });
+    this.input.push(message);
+    return uuid;
+  }
+
+  async interrupt(): Promise<void> {
+    this.assertLive();
+    await this.query.interrupt();
+  }
+
+  /** Returns the mode the SDK reports as in effect, which can differ from the one asked for. */
+  async setPermissionMode(mode: PermissionMode): Promise<PermissionMode> {
+    this.assertLive();
+    const answer = await this.query.setPermissionMode(mode);
+    const effective = answer?.mode ?? mode;
+    setWebSessionPermissionMode(this.db, this.sessionId, effective);
+    return effective;
+  }
+
+  async setModel(model: string): Promise<string> {
+    this.assertLive();
+    await this.query.setModel(model);
+    setWebSessionModel(this.db, this.sessionId, model);
+    return model;
+  }
+
+  async stopTask(taskId: string): Promise<void> {
+    this.assertLive();
+    await this.query.stopTask(taskId);
+  }
+
+  contextUsage(): ReturnType<Query['getContextUsage']> {
+    this.assertLive();
+    return this.query.getContextUsage();
+  }
+
+  resolveRequest(requestId: string, body: ResolveRequestBody): void {
+    const pending = this.pending.get(requestId);
+    if (pending === undefined) {
+      throw new SessionError('request_not_found', 404, 'This request was already answered or no longer exists.');
+    }
+    const { request, input } = pending;
+    if ('answers' in body) {
+      if (request.kind !== 'question') {
+        throw new SessionError('request_kind_mismatch', 400, 'This request needs an approval decision, not answers.');
+      }
+      if (Object.keys(body.answers).length === 0) {
+        pending.settle('deny', { behavior: 'deny', message: 'The user did not answer.', toolUseID: request.toolUseID });
+        return;
+      }
+      pending.settle('answered', {
+        behavior: 'allow',
+        updatedInput: { ...input, answers: body.answers },
+        toolUseID: request.toolUseID,
+      });
+      return;
+    }
+    if (body.decision === 'deny') {
+      const message = body.message?.trim() || 'The user denied this action.';
+      pending.settle('deny', { behavior: 'deny', message, toolUseID: request.toolUseID });
+      return;
+    }
+    if (request.kind === 'question') {
+      throw new SessionError('request_kind_mismatch', 400, 'This question needs answers, not an approval decision.');
+    }
+    const always = body.decision === 'allow_always' && request.canAlwaysAllow;
+    pending.settle(always ? 'allow_always' : 'allow', {
+      behavior: 'allow',
+      updatedInput: input,
+      ...(always ? { updatedPermissions: pending.suggestions } : {}),
+      toolUseID: request.toolUseID,
+    });
+  }
+
+  /** Stops the process. A turn in flight is cut; the transcript on disk keeps what the CLI already wrote. */
+  close(): Promise<void> {
+    if (!this.exited && this.closeTimer === undefined) {
+      this.input.end();
+      // `closed` should follow the end of the message stream; the timer covers a `Query` that never ends it.
+      this.closeTimer = setTimeout(() => this.finish(undefined), CLOSE_WAIT_MS);
+      try {
+        this.query.close();
+      } catch (err) {
+        this.logLine(`arcremote-session: closing ${this.sessionId} failed: ${errorText(err)}`);
+      }
+    }
+    return this.closed;
+  }
+
+  private assertLive(): void {
+    if (this.closing) {
+      throw new SessionError('session_not_live', 409, 'This session is not running. Send a message to start it again.');
+    }
+  }
+
+  private readonly canUseTool: CanUseTool = (toolName, input, options) => {
+    const cancelled: PermissionResult = {
+      behavior: 'deny',
+      message: 'The request was cancelled.',
+      toolUseID: options.toolUseID,
+    };
+    if (options.signal.aborted || this.exited) return Promise.resolve(cancelled);
+    const suggestions = options.suggestions;
+    const request: PendingRequest = {
+      requestId: crypto.randomUUID(),
+      kind: toolName === 'AskUserQuestion' ? 'question' : 'approval',
+      toolUseID: options.toolUseID,
+      toolName,
+      input,
+      title: options.title,
+      displayName: options.displayName,
+      description: options.description,
+      decisionReason: options.decisionReason,
+      defaultToNo: options.defaultToNo,
+      canAlwaysAllow: suggestions !== undefined && suggestions.length > 0 && options.suppressAlwaysAllowRule !== true,
+      agentID: options.agentID,
+    };
+    return new Promise<PermissionResult>((resolve) => {
+      const onAbort = () => this.pending.get(request.requestId)?.settle('cancelled', cancelled);
+      const settle = (outcome: RequestOutcome, result: PermissionResult) => {
+        // Removed before anything else, so a second answer to the same request finds nothing.
+        if (!this.pending.delete(request.requestId)) return;
+        this.activityAt = Date.now();
+        options.signal.removeEventListener('abort', onAbort);
+        this.log.append({ type: 'request_resolved', requestId: request.requestId, outcome });
+        resolve(result);
+      };
+      this.pending.set(request.requestId, { request, input, suggestions, settle });
+      this.activityAt = Date.now();
+      options.signal.addEventListener('abort', onAbort, { once: true });
+      this.log.append({ type: 'request', request });
+    });
+  };
+
+  private async announceCapabilities(): Promise<void> {
+    try {
+      const init = await this.query.initializationResult();
+      if (this.exited) return;
+      this.commands = init.commands;
+      this.models = init.models;
+      this.appendCapabilities();
+    } catch (err) {
+      // A process that fails to start reports through its `result` message; this rejection carries nothing more.
+      this.logLine(`arcremote-session: ${this.sessionId} did not initialize: ${errorText(err)}`);
+    }
+  }
+
+  private appendCapabilities(): void {
+    this.log.append({
+      type: 'capabilities',
+      commands: this.commands,
+      terminalCommands: this.terminalCommands,
+      models: this.models,
+    });
+  }
+
+  private async consume(): Promise<void> {
+    let failure: unknown;
+    try {
+      for await (const message of this.query) {
+        // A later process may already own this log, so nothing from this one may reach it after the exit.
+        if (this.exited) break;
+        this.onMessage(message);
+      }
+    } catch (err) {
+      failure = err ?? new Error('Claude Code stopped unexpectedly.');
+    }
+    // An error raised by a deliberate close is the close itself, not a failed turn.
+    this.finish(this.closeTimer === undefined ? failure : undefined);
+  }
+
+  private onMessage(message: SDKMessage): void {
+    switch (message.type) {
+      case 'stream_event':
+        this.thinking.onStreamEvent(message);
+        this.log.append({ type: 'sdk', message });
+        return;
+      case 'assistant': {
+        const { message: filled, summary } = this.thinking.fill(message);
+        if (summary !== undefined && filled.parent_tool_use_id === null) {
+          putThinkingSummary(this.db, this.sessionId, summary);
+        }
+        this.log.append({ type: 'sdk', message: filled });
+        this.log.coalesce(filled);
+        return;
+      }
+      case 'result':
+        this.turnOpen = false;
+        this.log.append({ type: 'sdk', message });
+        this.log.coalesce(message);
+        return;
+      case 'system':
+        this.onSystem(message);
+        this.log.append({ type: 'sdk', message });
+        return;
+      default:
+        this.log.append({ type: 'sdk', message });
+    }
+  }
+
+  private onSystem(message: Extract<SDKMessage, { type: 'system' }>): void {
+    if (message.subtype === 'session_state_changed') {
+      if (message.state !== this.runState) this.activityAt = Date.now();
+      this.runState = message.state;
+    } else if (message.subtype === 'background_tasks_changed') {
+      // An ambient task (a watcher) is not activity; counting it would keep an unused process alive forever.
+      const liveTasks = message.tasks.filter((task) => task.ambient !== true).length;
+      if (liveTasks !== this.liveTasks) this.activityAt = Date.now();
+      this.liveTasks = liveTasks;
+      this.listedTasks = message.tasks.length;
+    } else if (message.subtype === 'commands_changed') {
+      this.commands = message.commands;
+    } else if (message.subtype === 'init') {
+      const terminal = message.terminal_slash_commands ?? [];
+      if (terminal.join('\n') === this.terminalCommands.join('\n')) return;
+      this.terminalCommands = terminal;
+      // Only `init` names the terminal-only commands, and it can arrive after the first `capabilities` event.
+      if (this.models.length > 0 || this.commands.length > 0) this.appendCapabilities();
+    }
+  }
+
+  // Runs once, whether the process ended by itself, failed, or was closed.
+  private finish(failure: unknown): void {
+    if (this.exited) return;
+    this.exited = true;
+    clearTimeout(this.closeTimer);
+    this.input.end();
+    for (const pending of [...this.pending.values()]) {
+      pending.settle('cancelled', {
+        behavior: 'deny',
+        message: 'The session was closed.',
+        toolUseID: pending.request.toolUseID,
+      });
+    }
+    if (failure !== undefined) {
+      this.logLine(`arcremote-session: ${this.sessionId} ended with an error: ${errorText(failure)}`);
+      // The CLI writes its own `result` for a turn it ends; one cut off by a crash gets this one so the user sees why.
+      if (this.turnOpen) {
+        this.appendSynthetic({
+          type: 'result',
+          subtype: 'error_during_execution',
+          is_error: true,
+          errors: [errorText(failure)],
+        });
+      }
+    }
+    // Subscribers read the run state from the log, and no further message will move it off `running`.
+    if (this.runState !== 'idle') {
+      this.runState = 'idle';
+      this.appendSynthetic({ type: 'system', subtype: 'session_state_changed', state: 'idle' });
+    }
+    // The tasks died with the process, and nothing else will tell the viewer so.
+    if (this.listedTasks > 0) {
+      this.listedTasks = 0;
+      this.appendSynthetic({ type: 'system', subtype: 'background_tasks_changed', tasks: [] });
+    }
+    this.liveTasks = 0;
+    this.turnOpen = false;
+    this.resolveClosed();
+  }
+
+  private appendSynthetic(fields: Record<string, unknown>): void {
+    const message = { ...fields, uuid: crypto.randomUUID(), session_id: this.sessionId } as unknown as SDKMessage;
+    this.log.append({ type: 'sdk', message });
+    this.log.coalesce(message);
+  }
+}

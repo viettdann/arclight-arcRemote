@@ -1,0 +1,8 @@
+procs:
+  arcremote:
+    # No watch: a restart interrupts running sessions. Restart manually in mprocs.
+    shell: bun run --cwd arcremote dev
+  server:
+    shell: bun run --cwd server dev
+  client:
+    shell: bun run --cwd client dev

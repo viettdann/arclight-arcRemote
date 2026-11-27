@@ -1,0 +1,140 @@
+import { useQuery } from '@tanstack/react-query';
+import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import { GitBranchIcon } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ApiError, errorMessage, listSessions, qk } from '@/api';
+import { Composer } from '@/components/chat/composer';
+import { RequestCard } from '@/components/chat/request-card';
+import { TasksPanel } from '@/components/chat/tasks-panel';
+import { ChatNotFound, Transcript } from '@/components/chat/transcript';
+import { GitPanel } from '@/components/git-panel';
+import { PageHeader } from '@/components/page-header';
+import { SessionActions } from '@/components/session-actions';
+import { Button } from '@/components/ui/button';
+import { useSessionStream } from '@/session/use-session-stream';
+
+export const Route = createFileRoute('/m/$machineId/p/$projectId/s/$sessionId')({
+  component: SessionPage,
+});
+
+function SessionPage() {
+  const { machineId, projectId, sessionId } = Route.useParams();
+  // Moving between sessions reuses this route: the key gives each session its own draft, scroll position and stream state.
+  return <SessionChat key={sessionId} machineId={machineId} projectId={projectId} sessionId={sessionId} />;
+}
+
+function SessionChat({ machineId, projectId, sessionId }: { machineId: string; projectId: string; sessionId: string }) {
+  const navigate = useNavigate();
+  const [gitOpen, setGitOpen] = useState(false);
+  const { state, connection, loaded } = useSessionStream(machineId, projectId, sessionId);
+  const sessions = useQuery({
+    queryKey: qk.sessions(machineId, projectId),
+    queryFn: () => listSessions(machineId, projectId),
+  });
+  const session = sessions.data?.find((entry) => entry.sessionId === sessionId);
+
+  // A list cached before the session existed (a fork made from the menu) would hide the input, so a miss is read once more.
+  const unlisted = sessions.isSuccess && !session;
+  const { refetch } = sessions;
+  useEffect(() => {
+    if (unlisted) void refetch();
+  }, [unlisted, refetch]);
+
+  const projectMissing = sessions.error instanceof ApiError && sessions.error.code === 'project_not_found';
+  const notFound = projectMissing || connection === 'not_found';
+
+  const openSession = (id: string) =>
+    navigate({ to: '/m/$machineId/p/$projectId/s/$sessionId', params: { machineId, projectId, sessionId: id } });
+
+  const title = session ? (session.customTitle ?? session.summary).trim() || 'Untitled session' : 'Session';
+  const subtitle = session ? (session.kind === 'local' ? 'Local session' : session.gitBranch) : undefined;
+  const requests = session?.kind === 'local' ? [] : state.requests;
+  const commands = state.commands.some((command) => !state.terminalCommands.includes(command.name));
+  const hasTasks = state.tasks.some((task) => !task.ambient);
+
+  return (
+    // A fixed height, not `flex-1`: the layout around the outlet grows with its content, and the transcript must scroll inside.
+    <div className="flex h-dvh min-w-0 flex-col">
+      <PageHeader
+        title={notFound ? 'Not found' : title}
+        subtitle={notFound ? undefined : subtitle}
+        actions={
+          notFound ? undefined : (
+            <>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-10 md:size-8"
+                aria-label="Open the git panel"
+                onClick={() => setGitOpen(true)}
+              >
+                <GitBranchIcon />
+              </Button>
+              {session ? (
+                <SessionActions
+                  machineId={machineId}
+                  projectId={projectId}
+                  session={session}
+                  onDeleted={() => navigate({ to: '/m/$machineId', params: { machineId } })}
+                  onForked={openSession}
+                />
+              ) : null}
+            </>
+          )
+        }
+      />
+      {notFound ? (
+        <ChatNotFound
+          machineId={machineId}
+          title={projectMissing ? 'Folder not found' : 'Session not found'}
+          message={
+            projectMissing
+              ? 'This folder is no longer open on the machine. Open it again from the folder list.'
+              : 'This session does not exist on the machine. It may have been deleted.'
+          }
+        />
+      ) : (
+        <>
+          <Transcript state={state} connection={connection} loaded={loaded} commands={commands} />
+          {session && (hasTasks || requests.length > 0) ? (
+            <div className="max-h-[50dvh] shrink-0 overflow-y-auto overscroll-contain px-3 pt-2">
+              <div className="mx-auto flex w-full max-w-3xl min-w-0 flex-col gap-2">
+                <TasksPanel machineId={machineId} projectId={projectId} sessionId={sessionId} tasks={state.tasks} />
+                {requests.map((request) => (
+                  <RequestCard
+                    key={request.requestId}
+                    machineId={machineId}
+                    projectId={projectId}
+                    sessionId={sessionId}
+                    request={request}
+                  />
+                ))}
+              </div>
+            </div>
+          ) : null}
+          {session ? (
+            <Composer
+              machineId={machineId}
+              projectId={projectId}
+              sessionId={sessionId}
+              state={state}
+              local={session.kind === 'local'}
+              onForked={openSession}
+            />
+          ) : sessions.isError ? (
+            // Whether the session takes messages is not known without the list, so the input waits for it.
+            <div className="flex shrink-0 flex-wrap items-center justify-center gap-3 border-t px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+              <p role="alert" className="min-w-0 text-destructive text-sm">
+                {errorMessage(sessions.error)}
+              </p>
+              <Button variant="outline" className="h-10 px-4" onClick={() => sessions.refetch()}>
+                Retry
+              </Button>
+            </div>
+          ) : null}
+        </>
+      )}
+      <GitPanel machineId={machineId} projectId={projectId} open={gitOpen} onOpenChange={setGitOpen} />
+    </div>
+  );
+}

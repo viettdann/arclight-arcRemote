@@ -1,0 +1,266 @@
+import { expect, test } from 'bun:test';
+import type { SDKMessage, SessionMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { LogEvent } from '@arcremote/shared/events';
+import { initialSessionState, reduceSession, type SessionState } from '@arcremote/shared/session-reducer';
+import { openDb } from '../src/db';
+import { type GetSessionMessages, loadHistory } from '../src/session/history';
+import { LiveSession, type QueryFn } from '../src/session/live-session';
+import { SessionLog } from '../src/session/session-log';
+import { eventStream } from '../src/session/sse';
+
+const SID = '11111111-1111-4111-8111-111111111111';
+const AGENT = 'toolu_agent';
+
+function sdk(message: Record<string, unknown>): SDKMessage {
+  return { session_id: SID, ...message } as unknown as SDKMessage;
+}
+
+function stream(event: Record<string, unknown>, parent: string | null = null): SDKMessage {
+  return sdk({ type: 'stream_event', parent_tool_use_id: parent, uuid: crypto.randomUUID(), event });
+}
+
+function assistant(
+  uuid: string,
+  messageId: string,
+  block: Record<string, unknown>,
+  parent: string | null = null,
+): SDKMessage {
+  return sdk({
+    type: 'assistant',
+    uuid,
+    parent_tool_use_id: parent,
+    message: { id: messageId, role: 'assistant', content: [block] },
+  });
+}
+
+function textBlock(index: number, parts: string[], parent: string | null = null): SDKMessage[] {
+  return [
+    stream({ type: 'content_block_start', index, content_block: { type: 'text', text: '' } }, parent),
+    ...parts.map((text) => stream({ type: 'content_block_delta', index, delta: { type: 'text_delta', text } }, parent)),
+    stream({ type: 'content_block_stop', index }, parent),
+  ];
+}
+
+const thinkingStream: SDKMessage[] = [
+  stream({ type: 'message_start', message: { id: 'msg_1' } }),
+  stream({ type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } }),
+  stream({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'Need a ' } }),
+  stream({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'listing.' } }),
+  stream({ type: 'content_block_stop', index: 0 }),
+];
+
+// One API message arrives as one `assistant` message per block; a subagent streams in its own scope during the second tool call.
+const turn: SDKMessage[] = [
+  sdk({
+    type: 'user',
+    uuid: 'user-1',
+    parent_tool_use_id: null,
+    message: { role: 'user', content: [{ type: 'text', text: 'look around' }] },
+  }),
+  ...thinkingStream,
+  assistant('a-1', 'msg_1', { type: 'thinking', thinking: 'Need a listing.' }),
+  ...textBlock(1, ['I will ', 'look ', 'around.']),
+  assistant('a-2', 'msg_1', { type: 'text', text: 'I will look around.' }),
+  stream({ type: 'content_block_start', index: 2, content_block: { type: 'tool_use', id: AGENT, name: 'Agent' } }),
+  stream({
+    type: 'content_block_delta',
+    index: 2,
+    delta: { type: 'input_json_delta', partial_json: '{"prompt":"go"}' },
+  }),
+  stream({ type: 'content_block_stop', index: 2 }),
+  assistant('a-3', 'msg_1', { type: 'tool_use', id: AGENT, name: 'Agent', input: { prompt: 'go' } }),
+  stream({ type: 'content_block_start', index: 3, content_block: { type: 'tool_use', id: 'toolu_ls', name: 'Bash' } }),
+  stream({ type: 'message_start', message: { id: 'msg_sub' } }, AGENT),
+  stream({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }, AGENT),
+  stream({ type: 'content_block_delta', index: 3, delta: { type: 'input_json_delta', partial_json: '{"command":' } }),
+  stream({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Sub ' } }, AGENT),
+  stream({ type: 'content_block_delta', index: 3, delta: { type: 'input_json_delta', partial_json: '"ls"}' } }),
+  stream({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'report.' } }, AGENT),
+  stream({ type: 'content_block_stop', index: 0 }, AGENT),
+  assistant('s-1', 'msg_sub', { type: 'text', text: 'Sub report.' }, AGENT),
+  stream({ type: 'content_block_stop', index: 3 }),
+  assistant('a-4', 'msg_1', { type: 'tool_use', id: 'toolu_ls', name: 'Bash', input: { command: 'ls' } }),
+  stream({ type: 'message_delta', delta: { stop_reason: 'tool_use' } }),
+  stream({ type: 'message_stop' }),
+  stream({ type: 'message_stop' }, AGENT),
+  sdk({
+    type: 'user',
+    uuid: 'user-2',
+    parent_tool_use_id: null,
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_ls', content: 'a.txt' }] },
+  }),
+  stream({ type: 'message_start', message: { id: 'msg_2' } }),
+  ...textBlock(0, ['One ', 'file.']),
+  assistant('a-5', 'msg_2', { type: 'text', text: 'One file.' }),
+  stream({ type: 'message_stop' }),
+  sdk({ type: 'result', subtype: 'success', uuid: 'result-1', is_error: false, result: 'One file.' }),
+];
+
+function reduceAll(events: LogEvent[]): SessionState {
+  return events.reduce(reduceSession, initialSessionState);
+}
+
+function isStream(event: LogEvent): boolean {
+  return event.type === 'sdk' && event.message.type === 'stream_event';
+}
+
+test('a replay after coalescing reduces to the same items as the uncoalesced stream', () => {
+  const log = new SessionLog();
+  const delivered: LogEvent[] = [];
+  log.subscribe((event) => delivered.push(event));
+  let midBlockChecked = false;
+
+  for (const message of turn) {
+    log.append({ type: 'sdk', message });
+    if (message.type === 'assistant' || message.type === 'result') log.coalesce(message);
+
+    const full = reduceAll(delivered);
+    const replayed = reduceAll(log.since(0));
+    expect(replayed.items).toEqual(full.items);
+    // While blocks are still arriving, a reload must also restore the half-written ones.
+    expect(replayed.drafts).toEqual(full.drafts);
+    if (log.lastSeq === 24) {
+      // The main thread's Bash call and the subagent's text are both mid-block, after three coalesced blocks.
+      expect(Object.keys(full.drafts).sort()).toEqual(['main:msg_1:3', `${AGENT}:msg_sub:0`].sort());
+      expect(full.drafts[`${AGENT}:msg_sub:0`]?.text).toBe('Sub report.');
+      expect(log.since(0).filter(isStream).length).toBeLessThan(delivered.filter(isStream).length);
+      midBlockChecked = true;
+    }
+  }
+
+  expect(midBlockChecked).toBe(true);
+  expect(delivered.map((event) => event.seq)).toEqual(turn.map((_, index) => index + 1));
+  expect(log.since(0).some(isStream)).toBe(false);
+  expect(reduceAll(log.since(0)).items.map((item) => item.id)).toEqual([
+    'user-1',
+    'a-1:0',
+    'a-2:0',
+    'a-3:0',
+    's-1:0',
+    'a-4:0',
+    'a-5:0',
+  ]);
+});
+
+test('since(seq) after a disconnect returns each later event once', () => {
+  const log = new SessionLog();
+  const seen: number[] = [];
+  const unsubscribe = log.subscribe((event) => seen.push(event.seq));
+  for (const message of turn.slice(0, 4)) log.append({ type: 'sdk', message });
+  unsubscribe();
+  const cursor = seen.at(-1) ?? 0;
+
+  // The first thinking block completes while the subscriber is away, which coalesces events on both sides of the cursor.
+  for (const message of turn.slice(4, 9)) {
+    log.append({ type: 'sdk', message });
+    if (message.type === 'assistant') log.coalesce(message);
+  }
+
+  expect(cursor).toBe(4);
+  expect(log.since(cursor).map((event) => event.seq)).toEqual([7, 8, 9]);
+  expect(log.since(log.lastSeq)).toEqual([]);
+});
+
+interface Frame {
+  id: string;
+  event: LogEvent;
+}
+
+async function readFrames(response: Response, count: number): Promise<Frame[]> {
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error('the response has no body');
+  const decoder = new TextDecoder();
+  const frames: Frame[] = [];
+  let buffer = '';
+  while (frames.length < count) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    for (let end = buffer.indexOf('\n\n'); end !== -1; end = buffer.indexOf('\n\n')) {
+      const lines = buffer.slice(0, end).split('\n');
+      buffer = buffer.slice(end + 2);
+      const id = lines.find((line) => line.startsWith('id: '))?.slice(4);
+      const data = lines.find((line) => line.startsWith('data: '))?.slice(6);
+      if (id !== undefined && data !== undefined) frames.push({ id, event: JSON.parse(data) as LogEvent });
+    }
+  }
+  return frames;
+}
+
+test('a foreign epoch gets reset first and then the whole log', async () => {
+  const log = new SessionLog();
+  for (const message of turn.slice(0, 3)) log.append({ type: 'sdk', message });
+  const abort = new AbortController();
+  try {
+    const foreign = await readFrames(eventStream(log, 'another-epoch:2', abort.signal), 4);
+    expect(foreign.map((frame) => frame.id)).toEqual([0, 1, 2, 3].map((seq) => `${log.epoch}:${seq}`));
+    expect(foreign[0]?.event).toEqual({ type: 'reset', seq: 0 });
+    expect(foreign.slice(1).map((frame) => frame.event)).toEqual(log.since(0));
+
+    // The same cursor under the log's own epoch resumes without a reset.
+    const resumed = await readFrames(eventStream(log, `${log.epoch}:2`, abort.signal), 1);
+    expect(resumed.map((frame) => frame.id)).toEqual([`${log.epoch}:3`]);
+  } finally {
+    abort.abort();
+  }
+  expect(log.subscriberCount).toBe(0);
+});
+
+function scriptedQuery(messages: SDKMessage[]): QueryFn {
+  return (() => {
+    const run = (async function* () {
+      for (const message of messages) yield message;
+    })();
+    return Object.assign(run, {
+      initializationResult: async () => ({ commands: [], models: [] }),
+      close: () => {},
+    });
+  }) as unknown as QueryFn;
+}
+
+test('an empty final thinking block is filled from its deltas and comes back through loadHistory', async () => {
+  const db = openDb(':memory:');
+  const log = new SessionLog();
+  const live = new LiveSession({
+    db,
+    sessionId: SID,
+    dir: '/project',
+    log,
+    start: 'create',
+    permissionMode: 'default',
+    clientApp: 'arcremote/test',
+    query: scriptedQuery([
+      ...thinkingStream,
+      assistant('a-1', 'msg_1', { type: 'thinking', thinking: '', signature: 'sig' }),
+      ...textBlock(1, ['Done.']),
+      assistant('a-2', 'msg_1', { type: 'text', text: 'Done.' }),
+      sdk({ type: 'result', subtype: 'success', uuid: 'result-1', is_error: false, result: 'Done.' }),
+    ]),
+  });
+  await live.closed;
+
+  const items = reduceAll(log.since(0)).items;
+  expect(items).toContainEqual({ kind: 'thinking', id: 'a-1:0', parentToolUseId: null, text: 'Need a listing.' });
+
+  // Claude Code's transcript keeps the block as it was delivered: empty.
+  const stored = (uuid: string, block: Record<string, unknown>): SessionMessage => ({
+    type: 'assistant',
+    uuid,
+    session_id: SID,
+    message: { id: 'msg_1', role: 'assistant', content: [block] },
+    parent_tool_use_id: null,
+    parent_agent_id: null,
+  });
+  const transcript = [
+    stored('a-1', { type: 'thinking', thinking: '', signature: 'sig' }),
+    stored('a-2', { type: 'text', text: 'Done.' }),
+  ];
+  const read = (async () => transcript) as GetSessionMessages;
+
+  const history = await loadHistory(db, SID, '/project', read);
+  expect(history.map((entry) => entry.message)).toEqual([
+    { id: 'msg_1', role: 'assistant', content: [{ type: 'thinking', thinking: 'Need a listing.', signature: 'sig' }] },
+    { id: 'msg_1', role: 'assistant', content: [{ type: 'text', text: 'Done.' }] },
+  ]);
+  expect(await loadHistory(openDb(':memory:'), SID, '/project', read)).toEqual(transcript);
+});

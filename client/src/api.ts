@@ -1,0 +1,213 @@
+import {
+  type ApiKeyInfo,
+  type ApprovalDecision,
+  type ContextUsageResponse,
+  type CreateKeyResponse,
+  type DirsResponse,
+  type GitBranch,
+  type GitCommitResponse,
+  type GitDiffResponse,
+  type GitLogEntry,
+  type GitStatusResponse,
+  type MachineInfo,
+  type MachineStatus,
+  type MentionsResponse,
+  type OkResponse,
+  type PatchSessionRequest,
+  type PermissionMode,
+  type Project,
+  type QuestionAnswers,
+  ROUTES,
+  type SendMessageResponse,
+  type SessionIdResponse,
+  type SessionSummary,
+  type SetModelResponse,
+  type SetPermissionModeResponse,
+  type UpdateResponse,
+} from '@arcremote/shared/api';
+
+export class ApiError extends Error {
+  readonly code: string;
+  readonly status: number;
+
+  constructor(code: string, message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.code = code;
+    this.status = status;
+  }
+}
+
+/** Where the browser remembers the machine last opened, which is where `/` redirects to. */
+export const LAST_MACHINE_KEY = 'arcremote.lastMachine';
+
+/** The message to show for anything a query or mutation threw. */
+export function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : 'Something went wrong.';
+}
+
+interface ApiInit {
+  method?: string;
+  /** A plain object is sent as JSON; a `FormData` is sent as multipart. */
+  body?: unknown;
+  signal?: AbortSignal;
+}
+
+export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
+  const headers: Record<string, string> = { accept: 'application/json' };
+  let body: BodyInit | undefined;
+  if (init.body instanceof FormData) body = init.body;
+  else if (init.body !== undefined) {
+    headers['content-type'] = 'application/json';
+    body = JSON.stringify(init.body);
+  }
+  let res: Response;
+  try {
+    res = await fetch(path, { method: init.method ?? 'GET', headers, body, signal: init.signal });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') throw error;
+    throw new ApiError('network_error', 'Could not reach the server. Check your connection.', 0);
+  }
+  const text = await res.text();
+  let json: unknown;
+  try {
+    json = text === '' ? undefined : JSON.parse(text);
+  } catch {
+    json = undefined;
+  }
+  if (!res.ok) {
+    const error = (json ?? {}) as { code?: unknown; message?: unknown };
+    throw new ApiError(
+      typeof error.code === 'string' ? error.code : 'http_error',
+      typeof error.message === 'string' ? error.message : `The request failed (${res.status}).`,
+      res.status,
+    );
+  }
+  return json as T;
+}
+
+/** The browser-side URL of a path on a machine's own API. */
+export function machinePath(machineId: string, path: string): string {
+  return ROUTES.machineProxy(machineId, path);
+}
+
+function withQuery(path: string, query: Record<string, string | undefined>): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, value);
+  const search = params.toString();
+  return search === '' ? path : `${path}?${search}`;
+}
+
+export const qk = {
+  keys: ['keys'] as const,
+  machines: ['machines'] as const,
+  machineStatus: (machineId: string) => ['machine', machineId, 'status'] as const,
+  dirs: (machineId: string, path: string | undefined) => ['machine', machineId, 'dirs', path ?? ''] as const,
+  projects: (machineId: string) => ['machine', machineId, 'projects'] as const,
+  sessions: (machineId: string, projectId: string) => ['machine', machineId, 'project', projectId, 'sessions'] as const,
+  context: (machineId: string, projectId: string, sessionId: string) =>
+    ['machine', machineId, 'project', projectId, 'session', sessionId, 'context'] as const,
+  mentions: (machineId: string, projectId: string, q: string) =>
+    ['machine', machineId, 'project', projectId, 'mentions', q] as const,
+  git: (machineId: string, projectId: string) => ['machine', machineId, 'project', projectId, 'git'] as const,
+  gitStatus: (machineId: string, projectId: string) =>
+    ['machine', machineId, 'project', projectId, 'git', 'status'] as const,
+  gitDiff: (machineId: string, projectId: string, path: string, staged: boolean) =>
+    ['machine', machineId, 'project', projectId, 'git', 'diff', path, staged] as const,
+  gitLog: (machineId: string, projectId: string) => ['machine', machineId, 'project', projectId, 'git', 'log'] as const,
+  gitBranches: (machineId: string, projectId: string) =>
+    ['machine', machineId, 'project', projectId, 'git', 'branches'] as const,
+};
+
+export const listKeys = () => api<ApiKeyInfo[]>(ROUTES.keys);
+export const createKey = (name: string) => api<CreateKeyResponse>(ROUTES.keys, { method: 'POST', body: { name } });
+export const deleteKey = (id: string) => api<OkResponse>(ROUTES.key(id), { method: 'DELETE' });
+
+export const listMachines = () => api<MachineInfo[]>(ROUTES.machines);
+export const renameMachine = (id: string, name: string) =>
+  api<OkResponse>(ROUTES.machineById(id), { method: 'PATCH', body: { name } });
+export const deleteMachine = (id: string) => api<OkResponse>(ROUTES.machineById(id), { method: 'DELETE' });
+
+const M = ROUTES.machine;
+
+export const getMachineStatus = (m: string) => api<MachineStatus>(machinePath(m, M.status));
+export const listDirs = (m: string, path?: string) => api<DirsResponse>(withQuery(machinePath(m, M.dirs), { path }));
+export const updateMachine = (m: string) => api<UpdateResponse>(machinePath(m, M.update), { method: 'POST' });
+
+export const listProjects = (m: string) => api<Project[]>(machinePath(m, M.projects));
+export const openProject = (m: string, path: string) =>
+  api<Project>(machinePath(m, M.projects), { method: 'POST', body: { path } });
+export const removeProject = (m: string, pid: string) =>
+  api<OkResponse>(machinePath(m, M.project(pid)), { method: 'DELETE' });
+
+export const listSessions = (m: string, pid: string) => api<SessionSummary[]>(machinePath(m, M.sessions(pid)));
+
+export interface OutgoingMessage {
+  text: string;
+  images: File[];
+}
+
+function messageForm(message: OutgoingMessage, fields: Record<string, string | undefined>): FormData {
+  const form = new FormData();
+  form.set('text', message.text);
+  for (const image of message.images) form.append('images', image, image.name);
+  for (const [key, value] of Object.entries(fields)) if (value !== undefined) form.set(key, value);
+  return form;
+}
+
+export const createSession = (
+  m: string,
+  pid: string,
+  message: OutgoingMessage,
+  options: { permissionMode?: PermissionMode; model?: string } = {},
+) =>
+  api<SessionIdResponse>(machinePath(m, M.sessions(pid)), {
+    method: 'POST',
+    body: messageForm(message, { permissionMode: options.permissionMode, model: options.model }),
+  });
+
+export const forkSession = (m: string, pid: string, sid: string) =>
+  api<SessionIdResponse>(machinePath(m, M.fork(pid, sid)), { method: 'POST' });
+export const patchSession = (m: string, pid: string, sid: string, patch: PatchSessionRequest) =>
+  api<OkResponse>(machinePath(m, M.session(pid, sid)), { method: 'PATCH', body: patch });
+export const deleteSession = (m: string, pid: string, sid: string) =>
+  api<OkResponse>(machinePath(m, M.session(pid, sid)), { method: 'DELETE' });
+
+export const sendMessage = (m: string, pid: string, sid: string, message: OutgoingMessage, force = false) =>
+  api<SendMessageResponse>(machinePath(m, M.messages(pid, sid)), {
+    method: 'POST',
+    body: messageForm(message, { force: force ? 'true' : undefined }),
+  });
+
+export const setPermissionMode = (m: string, pid: string, sid: string, mode: PermissionMode) =>
+  api<SetPermissionModeResponse>(machinePath(m, M.permissionMode(pid, sid)), { method: 'POST', body: { mode } });
+export const setModel = (m: string, pid: string, sid: string, model: string) =>
+  api<SetModelResponse>(machinePath(m, M.model(pid, sid)), { method: 'POST', body: { model } });
+export const interruptSession = (m: string, pid: string, sid: string) =>
+  api<OkResponse>(machinePath(m, M.interrupt(pid, sid)), { method: 'POST' });
+export const stopTask = (m: string, pid: string, sid: string, taskId: string) =>
+  api<OkResponse>(machinePath(m, M.stopTask(pid, sid, taskId)), { method: 'POST' });
+export const getContextUsage = (m: string, pid: string, sid: string) =>
+  api<ContextUsageResponse>(machinePath(m, M.context(pid, sid)));
+export const resolveRequest = (
+  m: string,
+  pid: string,
+  sid: string,
+  requestId: string,
+  body: ApprovalDecision | QuestionAnswers,
+) => api<OkResponse>(machinePath(m, M.request(pid, sid, requestId)), { method: 'POST', body });
+
+/** The SSE endpoint; opened with `EventSource`, which resumes by `Last-Event-ID` on its own. */
+export const eventsUrl = (m: string, pid: string, sid: string) => machinePath(m, M.events(pid, sid));
+
+export const listMentions = (m: string, pid: string, q: string, signal?: AbortSignal) =>
+  api<MentionsResponse>(withQuery(machinePath(m, M.mentions(pid)), { q }), { signal });
+
+export const gitStatus = (m: string, pid: string) => api<GitStatusResponse>(machinePath(m, M.gitStatus(pid)));
+export const gitDiff = (m: string, pid: string, path: string, staged: boolean) =>
+  api<GitDiffResponse>(withQuery(machinePath(m, M.gitDiff(pid)), { path, staged: staged ? 'true' : undefined }));
+export const gitLog = (m: string, pid: string, limit?: number) =>
+  api<GitLogEntry[]>(withQuery(machinePath(m, M.gitLog(pid)), { limit: limit?.toString() }));
+export const gitBranches = (m: string, pid: string) => api<GitBranch[]>(machinePath(m, M.gitBranches(pid)));
+export const gitCommit = (m: string, pid: string, message: string, paths: string[]) =>
+  api<GitCommitResponse>(machinePath(m, M.gitCommit(pid)), { method: 'POST', body: { message, paths } });

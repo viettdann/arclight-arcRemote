@@ -1,0 +1,265 @@
+import { expect, test } from 'bun:test';
+import type {
+  CanUseTool,
+  getSessionInfo,
+  getSessionMessages,
+  Options,
+  SDKMessage,
+  SessionMessage,
+} from '@anthropic-ai/claude-agent-sdk';
+import { getWebSession, insertWebSession, openDb } from '../src/db';
+import type { QueryFn } from '../src/session/live-session';
+import { SessionManager } from '../src/session/session-manager';
+
+const SID = '22222222-2222-4222-8222-222222222222';
+const DIR = '/project';
+const MINUTE = 60_000;
+const IDLE_MS = 10 * MINUTE;
+
+// Stands in for one Claude Code process: the test feeds it messages and decides when it exits.
+class FakeProcess {
+  private readonly queue: SDKMessage[] = [];
+  private wake: (() => void) | undefined;
+  private ended = false;
+  closeCalls = 0;
+
+  constructor(
+    readonly options: Options,
+    private readonly exitOnClose: boolean,
+  ) {}
+
+  emit(message: Record<string, unknown>): void {
+    this.queue.push({ session_id: SID, uuid: crypto.randomUUID(), ...message } as unknown as SDKMessage);
+    this.wake?.();
+  }
+
+  exit(): void {
+    this.ended = true;
+    this.wake?.();
+  }
+
+  close(): void {
+    this.closeCalls += 1;
+    if (this.exitOnClose) this.exit();
+  }
+
+  async initializationResult(): Promise<{ commands: never[]; models: never[] }> {
+    return { commands: [], models: [] };
+  }
+
+  async *[Symbol.asyncIterator](): AsyncGenerator<SDKMessage, void> {
+    while (true) {
+      const next = this.queue.shift();
+      if (next !== undefined) {
+        yield next;
+        continue;
+      }
+      if (this.ended) return;
+      await new Promise<void>((resolve) => {
+        this.wake = resolve;
+      });
+      this.wake = undefined;
+    }
+  }
+}
+
+function userTurn(uuid: string, text: string): SessionMessage {
+  return {
+    type: 'user',
+    uuid,
+    session_id: SID,
+    message: { role: 'user', content: [{ type: 'text', text }] },
+    parent_tool_use_id: null,
+    parent_agent_id: null,
+  } as SessionMessage;
+}
+
+// Claude Code's store as the manager sees it: a transcript and its modification time, both changed by the test.
+function setup(options: { exitOnClose?: boolean } = {}) {
+  const db = openDb(':memory:');
+  const processes: FakeProcess[] = [];
+  const store: { transcript: SessionMessage[]; lastModified: number | undefined } = {
+    transcript: [],
+    lastModified: undefined,
+  };
+  const query = ((params: { options: Options }) => {
+    const proc = new FakeProcess(params.options, options.exitOnClose ?? true);
+    processes.push(proc);
+    return proc;
+  }) as unknown as QueryFn;
+  const manager = new SessionManager({
+    db,
+    clientApp: 'arcremote/test',
+    idleMs: IDLE_MS,
+    sdk: {
+      query,
+      getSessionMessages: (async (_id: string, opts?: { limit?: number }) =>
+        store.transcript.slice(0, opts?.limit ?? store.transcript.length)) as unknown as typeof getSessionMessages,
+      getSessionInfo: (async () =>
+        store.lastModified === undefined
+          ? undefined
+          : {
+              sessionId: SID,
+              summary: 'a session',
+              lastModified: store.lastModified,
+            }) as unknown as typeof getSessionInfo,
+    },
+  });
+  return { db, manager, processes, store };
+}
+
+async function codeOf(attempt: Promise<unknown>): Promise<string | undefined> {
+  try {
+    await attempt;
+    return undefined;
+  } catch (error) {
+    return (error as { code?: string }).code;
+  }
+}
+
+// Lets the message loop of a fake process deliver what the test just emitted.
+function delivered(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+test('two concurrent ensureLive calls for a cold web session start one process', async () => {
+  const { db, manager, processes, store } = setup();
+  insertWebSession(db, { sessionId: SID, permissionMode: 'default', lastWriteMs: 100 });
+  store.transcript = [userTurn('u-1', 'hello')];
+  store.lastModified = 100;
+
+  const [first, second] = await Promise.all([manager.ensureLive(DIR, SID), manager.ensureLive(DIR, SID)]);
+
+  expect(second).toBe(first);
+  expect(processes.length).toBe(1);
+  await manager.closeAll();
+});
+
+test('a session with a transcript but no web_sessions row answers session_is_local', async () => {
+  const { manager, processes, store } = setup();
+  store.transcript = [userTurn('u-1', 'from a terminal')];
+  store.lastModified = 100;
+
+  expect(await codeOf(manager.ensureLive(DIR, SID))).toBe('session_is_local');
+  expect(processes.length).toBe(0);
+});
+
+test('a transcript newer than last_write_ms needs force, and the forced start shows the outside turn', async () => {
+  const { db, manager, processes, store } = setup();
+  insertWebSession(db, { sessionId: SID, permissionMode: 'default', lastWriteMs: 100 });
+  store.transcript = [userTurn('u-1', 'asked on the web')];
+  store.lastModified = 100;
+  // A viewer has the session open, so its log is cached when the terminal continues the session.
+  const viewed = await manager.open(DIR, SID);
+  let streamEnded = false;
+  viewed.subscribe(
+    () => {},
+    () => {
+      streamEnded = true;
+    },
+  );
+  store.transcript = [...store.transcript, userTurn('u-2', 'asked in a terminal')];
+  store.lastModified = 200;
+
+  expect(await codeOf(manager.ensureLive(DIR, SID))).toBe('session_changed_outside');
+  expect(processes.length).toBe(0);
+
+  const live = await manager.ensureLive(DIR, SID, { force: true });
+  const history = live.log.since(0).flatMap((event) => (event.type === 'history' ? [event.message.uuid] : []));
+  expect(history).toEqual(['u-1', 'u-2']);
+  // The viewer's stream ends so that it reconnects to the new log, whose different epoch resets it.
+  expect(streamEnded).toBe(true);
+  expect(live.log.epoch).not.toBe(viewed.epoch);
+  expect(await manager.open(DIR, SID)).toBe(live.log);
+  await manager.closeAll();
+});
+
+test('a created session whose process exits without a transcript is created again on the next send', async () => {
+  const { manager, processes } = setup();
+  const first = await manager.ensureLive(DIR, SID, { create: { permissionMode: 'default' } });
+  processes[0]?.exit();
+  await first.closed;
+
+  const second = await manager.ensureLive(DIR, SID);
+  second.send('try again', []);
+
+  expect(processes.length).toBe(2);
+  expect(processes[1]?.options.sessionId).toBe(SID);
+  expect(processes[1]?.options.resume).toBeUndefined();
+  await manager.closeAll();
+});
+
+test('a send while an idle close is in progress goes to a fresh process', async () => {
+  const { manager, processes, store } = setup({ exitOnClose: false });
+  const first = await manager.ensureLive(DIR, SID, { create: { permissionMode: 'default' } });
+  store.transcript = [userTurn('u-1', 'hello')];
+  store.lastModified = 100;
+  manager.closeIdle(Date.now() + IDLE_MS + MINUTE);
+  expect(processes[0]?.closeCalls).toBe(1);
+
+  // The old process has been told to stop and has not exited yet.
+  const pending = manager.ensureLive(DIR, SID);
+  processes[0]?.exit();
+  const second = await pending;
+
+  expect(second).not.toBe(first);
+  expect(typeof second.send('still here', [])).toBe('string');
+  expect(processes.length).toBe(2);
+  expect(processes[1]?.options.resume).toBe(SID);
+  processes[1]?.exit();
+  await manager.closeAll();
+});
+
+test('closeIdle waits for no subscriber, an idle state, no pending request and no live task, then stamps the exit', async () => {
+  const { db, manager, processes, store } = setup();
+  const live = await manager.ensureLive(DIR, SID, { create: { permissionMode: 'default' } });
+  const proc = processes[0] as FakeProcess;
+  const later = () => Date.now() + IDLE_MS + MINUTE;
+  const stillOpen = () => {
+    manager.closeIdle(later());
+    return proc.closeCalls === 0;
+  };
+
+  const unsubscribe = live.log.subscribe(() => {});
+  expect(stillOpen()).toBe(true);
+  unsubscribe();
+
+  live.send('work', []);
+  expect(live.state).toBe('running');
+  expect(stillOpen()).toBe(true);
+
+  proc.emit({ type: 'system', subtype: 'session_state_changed', state: 'idle' });
+  await delivered();
+  const canUseTool = proc.options.canUseTool as CanUseTool;
+  const answer = canUseTool(
+    'Bash',
+    { command: 'ls' },
+    { signal: new AbortController().signal, toolUseID: 'toolu_1', requestId: 'req_1' },
+  );
+  expect(live.hasPendingRequest).toBe(true);
+  expect(stillOpen()).toBe(true);
+  const requestId = live.log
+    .since(0)
+    .flatMap((event) => (event.type === 'request' ? [event.request.requestId] : []))[0];
+  live.resolveRequest(requestId ?? '', { decision: 'allow' });
+  await answer;
+
+  const task = { task_id: 't-1', task_type: 'local_bash', description: 'a build' };
+  proc.emit({ type: 'system', subtype: 'background_tasks_changed', tasks: [task] });
+  await delivered();
+  expect(stillOpen()).toBe(true);
+  proc.emit({ type: 'system', subtype: 'background_tasks_changed', tasks: [] });
+  await delivered();
+
+  // All four are clear, but only since a moment ago: a tick inside the idle period must not close the session.
+  manager.closeIdle(Date.now() + IDLE_MS - MINUTE);
+  expect(proc.closeCalls).toBe(0);
+
+  store.transcript = [userTurn('u-1', 'work')];
+  store.lastModified = 300;
+  manager.closeIdle(later());
+  expect(proc.closeCalls).toBe(1);
+  await manager.closeAll();
+  expect(manager.live(SID)).toBeNull();
+  expect(getWebSession(db, SID)?.lastWriteMs).toBe(300);
+});

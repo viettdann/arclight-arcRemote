@@ -1,0 +1,287 @@
+import type { Database } from 'bun:sqlite';
+import { getSessionInfo, getSessionMessages, query, type SessionMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { PermissionMode, SessionRunState } from '@arcremote/shared/api';
+import { getWebSession, insertWebSession, setWebSessionLastWrite } from '../db';
+import { loadHistory } from './history';
+import { LiveSession, type QueryFn, SessionError } from './live-session';
+import { SessionLog } from './session-log';
+
+export { SessionError } from './live-session';
+
+const IDLE_CLOSE_MS = 10 * 60_000;
+const COLD_GRACE_MS = 5_000;
+
+export interface SessionManagerOptions {
+  db: Database;
+  /** Undefined lets the SDK find Claude Code by itself (a source run). */
+  claudeBin?: string;
+  /** The value of `CLAUDE_AGENT_SDK_CLIENT_APP`, e.g. `arcremote/0.1.0`. */
+  clientApp: string;
+  log?: (line: string) => void;
+  /** How long a live session must stay unused before `closeIdle` closes it. */
+  idleMs?: number;
+  /** How long the log of a session that is not live outlives its last subscriber, covering a reconnect. */
+  coldGraceMs?: number;
+  /** SDK entry points, replaceable so tests run without a Claude Code process. */
+  sdk?: {
+    query?: QueryFn;
+    getSessionMessages?: typeof getSessionMessages;
+    getSessionInfo?: typeof getSessionInfo;
+  };
+}
+
+export interface EnsureLiveOptions {
+  create?: { permissionMode: PermissionMode; model?: string | null };
+  force?: boolean;
+}
+
+export class SessionManager {
+  private readonly db: Database;
+  private readonly claudeBin: string | undefined;
+  private readonly clientApp: string;
+  private readonly logLine: (line: string) => void;
+  private readonly idleMs: number;
+  private readonly coldGraceMs: number;
+  private readonly query: QueryFn;
+  private readonly readMessages: typeof getSessionMessages;
+  private readonly readInfo: typeof getSessionInfo;
+
+  private readonly lives = new Map<string, LiveSession>();
+  // One start per session id: every caller that arrives while it runs gets the same promise.
+  private readonly starting = new Map<string, Promise<LiveSession>>();
+  // The `last_write_ms` stamp after a process exits; a restart waits for it so it compares against the fresh value.
+  private readonly exiting = new Map<string, Promise<void>>();
+  // Logs of sessions that are not live, kept while someone is subscribed.
+  private readonly cold = new Map<string, SessionLog>();
+  private readonly loading = new Map<string, Promise<SessionLog>>();
+
+  constructor(options: SessionManagerOptions) {
+    this.db = options.db;
+    this.claudeBin = options.claudeBin;
+    this.clientApp = options.clientApp;
+    this.logLine = options.log ?? (() => {});
+    this.idleMs = options.idleMs ?? IDLE_CLOSE_MS;
+    this.coldGraceMs = options.coldGraceMs ?? COLD_GRACE_MS;
+    this.query = options.sdk?.query ?? query;
+    this.readMessages = options.sdk?.getSessionMessages ?? getSessionMessages;
+    this.readInfo = options.sdk?.getSessionInfo ?? getSessionInfo;
+  }
+
+  /** The log to stream to a viewer: the live session's, or one built from the stored transcript. */
+  async open(dir: string, sessionId: string): Promise<SessionLog> {
+    const live = this.lives.get(sessionId);
+    if (live) return live.log;
+    const starting = this.starting.get(sessionId);
+    if (starting) {
+      const started = await starting.catch(() => null);
+      if (started) return started.log;
+    }
+    const cached = this.cold.get(sessionId);
+    if (cached) return cached;
+    let loading = this.loading.get(sessionId);
+    if (loading === undefined) {
+      loading = this.buildCold(dir, sessionId).finally(() => this.loading.delete(sessionId));
+      this.loading.set(sessionId, loading);
+    }
+    return loading;
+  }
+
+  /** The running process of a web session, starting it when there is none. */
+  ensureLive(dir: string, sessionId: string, opts: EnsureLiveOptions = {}): Promise<LiveSession> {
+    const live = this.lives.get(sessionId);
+    // A session that is closing takes no more work; `start` waits for its exit and replaces it.
+    if (live && !live.closing) return Promise.resolve(live);
+    const inFlight = this.starting.get(sessionId);
+    if (inFlight) {
+      if (!opts.force) return inFlight;
+      // The start this caller joined was not forced, so its refusal is not this caller's answer.
+      return inFlight.catch((err) => {
+        if (err instanceof SessionError && err.code === 'session_changed_outside') {
+          return this.ensureLive(dir, sessionId, opts);
+        }
+        throw err;
+      });
+    }
+    const starting = this.start(dir, sessionId, opts).finally(() => this.starting.delete(sessionId));
+    this.starting.set(sessionId, starting);
+    return starting;
+  }
+
+  live(sessionId: string): LiveSession | null {
+    return this.lives.get(sessionId) ?? null;
+  }
+
+  liveIn(dir: string): LiveSession[] {
+    return [...this.lives.values()].filter((session) => session.dir === dir);
+  }
+
+  stateOf(sessionId: string): SessionRunState | null {
+    return this.lives.get(sessionId)?.state ?? null;
+  }
+
+  /** True when the session is live or Claude Code's store has a transcript for it. */
+  async exists(dir: string, sessionId: string): Promise<boolean> {
+    if (this.lives.has(sessionId)) return true;
+    // `getSessionInfo` answers undefined for a transcript without a summary, so the messages decide for that one.
+    if ((await this.readInfo(sessionId, { dir })) !== undefined) return true;
+    return this.hasTranscript(dir, sessionId);
+  }
+
+  /** Closes each live session that has been unwatched and at rest for the idle period. Meant to run on a timer. */
+  closeIdle(now: number = Date.now()): void {
+    for (const live of this.lives.values()) {
+      if (live.closing) continue;
+      const atRest =
+        live.log.subscriberCount === 0 && live.state === 'idle' && !live.hasPendingRequest && !live.hasLiveTasks;
+      // Measured from the last activity, not from the first tick that saw it at rest: use between two ticks counts.
+      const restingSince = Math.max(live.lastActivityAt, live.log.lastSubscriptionAt);
+      if (atRest && now - restingSince >= this.idleMs) void live.close();
+    }
+  }
+
+  /** Stops every process and waits for each `last_write_ms` stamp. */
+  async closeAll(): Promise<void> {
+    await Promise.allSettled([...this.starting.values()]);
+    await Promise.allSettled([...this.lives.values()].map((live) => live.close()));
+    await Promise.allSettled([...this.exiting.values()]);
+  }
+
+  private async start(dir: string, sessionId: string, opts: EnsureLiveOptions): Promise<LiveSession> {
+    // `onExit` was registered on `closed` first, so the session has left `lives` and its stamp is in `exiting` by then.
+    await this.lives.get(sessionId)?.closed;
+    await this.exiting.get(sessionId);
+    let permissionMode: PermissionMode;
+    let model: string | null;
+    let history: SessionMessage[] = [];
+    let begin: 'create' | 'resume' = 'resume';
+    // True when the transcript moved on outside this app, which leaves a cached log without those turns.
+    let stale = false;
+    if (opts.create) {
+      begin = 'create';
+      permissionMode = opts.create.permissionMode;
+      model = opts.create.model ?? null;
+      insertWebSession(this.db, { sessionId, permissionMode, model });
+    } else {
+      const row = getWebSession(this.db, sessionId);
+      const info = await this.readInfo(sessionId, { dir });
+      if (row === null) {
+        if (info === undefined && !(await this.hasTranscript(dir, sessionId))) throw notFound();
+        throw new SessionError(
+          'session_is_local',
+          409,
+          'This session was started in a terminal. Continue it on the web to send messages from here.',
+        );
+      }
+      stale = row.lastWriteMs !== null && info !== undefined && info.lastModified > row.lastWriteMs;
+      if (stale && !opts.force) {
+        throw new SessionError(
+          'session_changed_outside',
+          409,
+          'This session was continued outside this app since it was last used here.',
+        );
+      }
+      permissionMode = row.permissionMode;
+      model = row.model;
+      // A session whose first process died before writing anything has no transcript to resume.
+      if (info === undefined && !(await this.hasTranscript(dir, sessionId))) begin = 'create';
+      else if (stale || !this.cold.has(sessionId)) {
+        history = await loadHistory(this.db, sessionId, dir, this.readMessages);
+      }
+    }
+
+    // No await from here on: the log a viewer already reads is taken over, so its subscribers see the new turn.
+    if (stale) {
+      // Its subscribers are cut loose; they reconnect to the new log and its different epoch resets them.
+      this.cold.get(sessionId)?.close();
+      this.cold.delete(sessionId);
+    }
+    const adopted = this.cold.get(sessionId);
+    const log = adopted ?? new SessionLog();
+    if (adopted) {
+      this.cold.delete(sessionId);
+      adopted.onEmpty = undefined;
+    } else {
+      for (const message of history) log.append({ type: 'history', message });
+    }
+    let live: LiveSession;
+    try {
+      live = new LiveSession({
+        db: this.db,
+        sessionId,
+        dir,
+        log,
+        start: begin,
+        permissionMode,
+        model,
+        claudeBin: this.claudeBin,
+        clientApp: this.clientApp,
+        query: this.query,
+        logLine: this.logLine,
+      });
+    } catch (err) {
+      if (adopted) this.keepCold(sessionId, adopted);
+      throw err;
+    }
+    this.lives.set(sessionId, live);
+    void live.closed.then(() => this.onExit(live));
+    return live;
+  }
+
+  private onExit(live: LiveSession): void {
+    const { sessionId, dir, log } = live;
+    if (this.lives.get(sessionId) === live) this.lives.delete(sessionId);
+    // Kept even unwatched for the grace period: a process that dies at startup must still show its error to the first viewer.
+    if (!this.cold.has(sessionId)) this.keepCold(sessionId, log);
+    const stamp = (async () => {
+      const info = await this.readInfo(sessionId, { dir });
+      if (info !== undefined) setWebSessionLastWrite(this.db, sessionId, info.lastModified);
+    })()
+      .catch((err) => {
+        const reason = err instanceof Error ? err.message : String(err);
+        this.logLine(`arcremote-session: could not record the last write of ${sessionId}: ${reason}`);
+      })
+      .finally(() => {
+        if (this.exiting.get(sessionId) === stamp) this.exiting.delete(sessionId);
+      });
+    this.exiting.set(sessionId, stamp);
+  }
+
+  private async buildCold(dir: string, sessionId: string): Promise<SessionLog> {
+    const history = await loadHistory(this.db, sessionId, dir, this.readMessages);
+    // `getSessionInfo` also answers undefined for a transcript without a summary, so it only decides for an empty one.
+    if (history.length === 0 && !this.lives.has(sessionId) && (await this.readInfo(sessionId, { dir })) === undefined) {
+      throw notFound();
+    }
+    // The session may have started, or a start may have cached a log, while the transcript was being read.
+    const live = this.lives.get(sessionId);
+    if (live) return live.log;
+    const cached = this.cold.get(sessionId);
+    if (cached) return cached;
+    const log = new SessionLog();
+    for (const message of history) log.append({ type: 'history', message });
+    this.keepCold(sessionId, log);
+    return log;
+  }
+
+  private keepCold(sessionId: string, log: SessionLog): void {
+    this.cold.set(sessionId, log);
+    // Dropped after a grace period, not at once: a caller of `open()` subscribes a moment later, and a reload reconnects.
+    const dropLater = () => {
+      const timer = setTimeout(() => {
+        if (this.cold.get(sessionId) === log && log.subscriberCount === 0) this.cold.delete(sessionId);
+      }, this.coldGraceMs);
+      timer.unref?.();
+    };
+    log.onEmpty = dropLater;
+    if (log.subscriberCount === 0) dropLater();
+  }
+
+  private async hasTranscript(dir: string, sessionId: string): Promise<boolean> {
+    const messages = await this.readMessages(sessionId, { dir, limit: 1, includeSystemMessages: true });
+    return messages.length > 0;
+  }
+}
+
+function notFound(): SessionError {
+  return new SessionError('session_not_found', 404, 'This session does not exist in this folder.');
+}

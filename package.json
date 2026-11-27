@@ -1,0 +1,27 @@
+{
+  "name": "arcremote",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.4.5",
+  "workspaces": [
+    "shared",
+    "arcremote",
+    "server",
+    "client"
+  ],
+  "scripts": {
+    "dev": "mprocs",
+    "build": "bun run --cwd client build",
+    "typecheck": "bun run --filter '*' typecheck",
+    "lint": "biome lint .",
+    "check": "biome check . && bun run typecheck",
+    "release:arcremote": "bun run arcremote/scripts/build-release.ts"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.8",
+    "@types/bun": "1.4.5",
+    "mprocs": "0.9.6",
+    "typescript": "7.0.2"
+  }
+}
