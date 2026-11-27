@@ -110,7 +110,28 @@ function imageOf(block: Loose): TranscriptImage | null {
   return source.type === 'url' && url !== undefined ? { url } : null;
 }
 
-function reduceUser(state: SessionState, id: string, parent: string | null, inner: Loose): SessionState {
+const COMMAND_NAME_RE = /<command-name>(.*?)<\/command-name>/s;
+const COMMAND_MESSAGE_RE = /<command-message>(.*?)<\/command-message>/s;
+const COMMAND_ARGS_RE = /<command-args>(.*?)<\/command-args>/s;
+
+// The text a user entry shows as a bubble, or null for one Claude Code wrote itself (notifications, meta and command output).
+function userDisplayText(message: Loose, text: string): string | null {
+  // A loaded skill's body arrives live as `isSynthetic`; history already leaves meta entries out.
+  if (message.isMeta === true || message.isSynthetic === true || message.isCompactSummary === true) return null;
+  const human = isObject(message.origin) && message.origin.kind === 'human';
+  if (isObject(message.origin) && !human) return null;
+  const trimmed = text.trim();
+  if (!human && trimmed.startsWith('<local-command-')) return null;
+  if (!trimmed.startsWith('<command-name>') && !trimmed.startsWith('<command-message>')) return text;
+  const name = (COMMAND_NAME_RE.exec(trimmed)?.[1] ?? COMMAND_MESSAGE_RE.exec(trimmed)?.[1] ?? '').trim();
+  if (name === '') return text;
+  const args = (COMMAND_ARGS_RE.exec(trimmed)?.[1] ?? '').trim();
+  const command = name.startsWith('/') ? name : `/${name}`;
+  return args === '' ? command : `${command} ${args}`;
+}
+
+function reduceUser(state: SessionState, id: string, parent: string | null, message: Loose): SessionState {
+  const inner = isObject(message.message) ? message.message : {};
   const content = inner.content;
   let text = '';
   const images: TranscriptImage[] = [];
@@ -135,6 +156,11 @@ function reduceUser(state: SessionState, id: string, parent: string | null, inne
       }
     }
     text = parts.join('\n');
+  }
+  if (text !== '') {
+    const shown = userDisplayText(message, text);
+    if (shown === null) return toolResults === state.toolResults ? state : { ...state, toolResults };
+    text = shown;
   }
   if (text === '' && images.length === 0) {
     return toolResults === state.toolResults ? state : { ...state, toolResults };
@@ -259,7 +285,11 @@ function reduceSystem(state: SessionState, id: string, message: Loose): SessionS
     }
     case 'status': {
       const mode = PermissionModeSchema.safeParse(message.permissionMode);
-      return mode.success ? { ...state, permissionMode: mode.data } : state;
+      return {
+        ...state,
+        permissionMode: mode.success ? mode.data : state.permissionMode,
+        model: str(message.model) ?? state.model,
+      };
     }
     case 'session_state_changed': {
       const next = message.state;
@@ -305,7 +335,7 @@ function reduceMessage(state: SessionState, seq: number, message: Loose): Sessio
   const inner = isObject(message.message) ? message.message : {};
   switch (message.type) {
     case 'user':
-      return reduceUser(state, id, parent, inner);
+      return reduceUser(state, id, parent, message);
     case 'assistant':
       return reduceAssistant(state, id, parent, inner);
     case 'stream_event':

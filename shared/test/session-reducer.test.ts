@@ -154,3 +154,61 @@ test('a turn the user stopped keeps its interruption marker and reports no error
   expect(state.items.at(-1)).toMatchObject({ kind: 'user', text: '[Request interrupted by user]' });
   expect(state.items.some((item) => item.kind === 'error')).toBe(false);
 });
+
+function userText(uuid: string, text: string, extra: Record<string, unknown> = {}): LogEventBody {
+  return {
+    type: 'history',
+    message: {
+      type: 'user',
+      uuid,
+      session_id: SID,
+      parent_tool_use_id: null,
+      message: { role: 'user', content: text },
+      ...extra,
+    },
+  } as unknown as LogEventBody;
+}
+
+test('entries Claude Code writes itself are not user bubbles, and a slash command shows as typed', () => {
+  const notification = '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>';
+  const list: LogEvent[] = [
+    userText('n-1', notification, { origin: { kind: 'task-notification', producer: 'session-task' } }),
+    userText('m-1', 'This session is being continued from a previous conversation.', { isCompactSummary: true }),
+    userText('o-1', '<local-command-stdout>Bye!</local-command-stdout>'),
+    userText('s-1', 'Base directory for this skill: /skills/hello\n\nReply with HELLO', { isSynthetic: true }),
+    userText(
+      'c-1',
+      '<command-name>/clear</command-name>\n<command-message>clear</command-message>\n<command-args></command-args>',
+    ),
+    userText(
+      'c-2',
+      '<command-message>arc-kit:arc</command-message>\n<command-name>/arc-kit:arc</command-name>\n<command-args>do it</command-args>',
+      {
+        origin: { kind: 'human' },
+      },
+    ),
+    // A person quoting a notification or command output in their own message keeps every character of it.
+    userText('h-1', `look at this:\n${notification}`, { origin: { kind: 'human' } }),
+    userText('h-2', '<local-command-stdout>pasted</local-command-stdout> why?', { origin: { kind: 'human' } }),
+  ].map((body, i) => ({ seq: i + 1, ...body }));
+  const state = reduceAll(initialSessionState, list);
+  expect(state.items.map((item) => (item.kind === 'user' ? [item.id, item.text] : item.kind))).toEqual([
+    ['c-1', '/clear'],
+    ['c-2', '/arc-kit:arc do it'],
+    ['h-1', `look at this:\n${notification}`],
+    ['h-2', '<local-command-stdout>pasted</local-command-stdout> why?'],
+  ]);
+});
+
+test('a mode or model change logged as a status is what a reconnecting viewer reads', () => {
+  const state = reduceAll(initialSessionState, [
+    ...events,
+    {
+      seq: events.length + 1,
+      ...sdk({ type: 'system', subtype: 'status', uuid: 's-1', status: null, permissionMode: 'bypassPermissions' }),
+    },
+    { seq: events.length + 2, ...sdk({ type: 'system', subtype: 'status', uuid: 's-2', status: null, model: 'opus' }) },
+  ]);
+  expect(state.permissionMode).toBe('bypassPermissions');
+  expect(state.model).toBe('opus');
+});
