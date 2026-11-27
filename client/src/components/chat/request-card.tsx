@@ -6,6 +6,8 @@ import {
   ArrowLeftIcon,
   ArrowRightIcon,
   CheckIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
   CircleHelpIcon,
   ClipboardCheckIcon,
   PencilIcon,
@@ -45,11 +47,18 @@ function answersStorageKey(requestId: string): string {
   return `arcremote.answers.${requestId}`;
 }
 
+function collapsedStorageKey(requestId: string): string {
+  return `arcremote.collapsed.${requestId}`;
+}
+
 function useResolve({ machineId, projectId, sessionId, request }: RequestCardProps) {
   return useMutation({
     mutationFn: (body: ApprovalDecision | QuestionAnswers) =>
       resolveRequest(machineId, projectId, sessionId, request.requestId, body),
-    onSuccess: () => clearStoredState(answersStorageKey(request.requestId)),
+    onSuccess: () => {
+      clearStoredState(answersStorageKey(request.requestId));
+      clearStoredState(collapsedStorageKey(request.requestId));
+    },
   });
 }
 
@@ -200,6 +209,7 @@ function QuestionCard(props: RequestCardProps) {
   const [answers, setAnswers] = useStoredState<Record<number, Answer>>(answersStorageKey(request.requestId), {});
   // `step === total` is the review screen; below it, the question shown.
   const [step, setStep] = useState(0);
+  const [collapsed, setCollapsed] = useStoredState(collapsedStorageKey(request.requestId), false);
   const total = questions.length;
 
   const update = (index: number, change: (answer: Answer) => Answer) =>
@@ -254,8 +264,22 @@ function QuestionCard(props: RequestCardProps) {
   const answer = answers[index] ?? EMPTY_ANSWER;
 
   return (
-    <div className="flex max-h-[70dvh] min-w-0 flex-col overflow-hidden rounded-lg border bg-background shadow-xs">
-      <div className="flex shrink-0 items-center gap-2 border-b px-3 py-2">
+    // `data-question-open` lifts the height cap of the panel around the cards in the session route; below the `min-h-52` floor that panel scrolls instead, so the footer stays reachable.
+    <div
+      data-question-open={collapsed ? undefined : ''}
+      className={cn(
+        'flex max-h-[70dvh] min-w-0 flex-col overflow-hidden rounded-lg border bg-background shadow-xs',
+        !collapsed && 'min-h-52',
+      )}
+    >
+      <button
+        type="button"
+        className={cn(
+          'flex min-h-10 w-full shrink-0 items-center gap-2 px-3 py-2 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50',
+          !collapsed && 'border-b',
+        )}
+        onClick={() => setCollapsed((current) => !current)}
+      >
         {reviewing ? (
           <ClipboardCheckIcon className="size-4 shrink-0" />
         ) : (
@@ -269,8 +293,18 @@ function QuestionCard(props: RequestCardProps) {
             {index + 1} / {total}
           </span>
         ) : null}
-      </div>
-      {total > 1 ? (
+        {collapsed ? (
+          <ChevronUpIcon className="size-4 shrink-0 text-muted-foreground" />
+        ) : (
+          <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground" />
+        )}
+      </button>
+      {collapsed ? (
+        <p className="line-clamp-2 wrap-break-word px-3 pb-2 text-muted-foreground text-sm">
+          {reviewing ? `${answered} of ${total} answered` : question?.question}
+        </p>
+      ) : null}
+      {!collapsed && total > 1 ? (
         <div className="flex shrink-0 items-center gap-1.5 px-3 pt-1">
           {questions.map((_, at) => (
             <button key={at} type="button" className="flex-1 py-2" onClick={() => setStep(at)}>
@@ -291,7 +325,7 @@ function QuestionCard(props: RequestCardProps) {
           </button>
         </div>
       ) : null}
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
+      <div className={cn('flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3', collapsed && 'hidden')}>
         {total === 0 ? (
           <p className="text-muted-foreground text-sm">This question arrived without any content.</p>
         ) : reviewing ? (
@@ -409,7 +443,7 @@ function QuestionCard(props: RequestCardProps) {
         ) : null}
         {resolve.isError ? <InlineError error={resolve.error} /> : null}
       </div>
-      <div className="flex shrink-0 items-center justify-between gap-2 border-t px-3 py-2">
+      <div className={cn('flex shrink-0 items-center justify-between gap-2 border-t px-3 py-2', collapsed && 'hidden')}>
         <Button
           type="button"
           variant="ghost"

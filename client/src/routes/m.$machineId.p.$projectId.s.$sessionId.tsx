@@ -105,8 +105,9 @@ function SessionChat({ machineId, projectId, sessionId }: { machineId: string; p
             projectPath={projectPath}
           />
           {session && (hasTasks || requests.length > 0) ? (
-            <div className="max-h-[35dvh] shrink-0 overflow-y-auto overscroll-contain px-3 pt-2">
-              <div className="mx-auto flex w-full max-w-3xl min-w-0 flex-col gap-2">
+            // An open question card caps its own height and keeps its footer in view, so the panel only gives way to the transcript.
+            <div className="max-h-[35dvh] shrink-0 overflow-y-auto overscroll-contain px-3 pt-2 has-data-question-open:flex has-data-question-open:max-h-none has-data-question-open:min-h-0 has-data-question-open:shrink has-data-question-open:flex-col">
+              <div className="mx-auto flex min-h-0 w-full max-w-3xl min-w-0 flex-col gap-2">
                 <TasksPanel machineId={machineId} projectId={projectId} sessionId={sessionId} tasks={state.tasks} />
                 {requests.map((request) => (
                   <RequestCard
