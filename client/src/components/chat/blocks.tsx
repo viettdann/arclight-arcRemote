@@ -738,6 +738,7 @@ export function AdvisorBlock({ model, result, running }: { model?: string; resul
 export function QuestionBlock({ input, result, running }: Omit<ToolProps, 'name'>) {
   const text = result && !result.isError ? resultParts(result.content).text : undefined;
   const rows = questionAnswers(input, text);
+  const error = result?.isError ? resultParts(result.content).text : '';
   const title = running
     ? 'Waiting for your answer'
     : rows.length > 1
@@ -745,7 +746,7 @@ export function QuestionBlock({ input, result, running }: Omit<ToolProps, 'name'
       : 'Claude asked a question';
   return (
     <Trace>
-      <TraceLine status={running ? 'running' : undefined}>
+      <TraceLine status={traceStatus(result, running)}>
         <TraceIcon>
           <MessageCircleQuestionMarkIcon />
         </TraceIcon>
@@ -760,13 +761,14 @@ export function QuestionBlock({ input, result, running }: Omit<ToolProps, 'name'
               {text === undefined ? (
                 <p className="text-muted-foreground text-xs">Not answered</p>
               ) : row.answer !== undefined ? (
-                <p className="wrap-break-word font-medium">{row.answer}</p>
+                <p className="whitespace-pre-wrap wrap-break-word font-medium">{row.answer}</p>
               ) : null}
             </div>
           ))}
           {text !== undefined && (rows.length === 0 || rows.some((row) => row.answer === undefined)) ? (
             <p className="whitespace-pre-wrap wrap-break-word">{text}</p>
           ) : null}
+          {error !== '' ? <p className="whitespace-pre-wrap wrap-break-word text-destructive">{error}</p> : null}
         </div>
       )}
     </Trace>

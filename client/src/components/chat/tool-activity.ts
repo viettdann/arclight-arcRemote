@@ -92,6 +92,40 @@ export function activitySummary(entries: ActivityEntry[]): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+export interface QuestionOption {
+  label: string;
+  description?: string;
+  preview?: string;
+}
+
+export interface Question {
+  question: string;
+  header?: string;
+  options: QuestionOption[];
+  multiSelect: boolean;
+}
+
+/** Reads the `questions` of an `AskUserQuestion` input, skipping any entry without question text. */
+export function parseQuestions(input: unknown): Question[] {
+  if (!isObject(input) || !Array.isArray(input.questions)) return [];
+  const questions: Question[] = [];
+  for (const raw of input.questions) {
+    if (!isObject(raw)) continue;
+    const question = str(raw.question);
+    if (question === undefined) continue;
+    const options: QuestionOption[] = [];
+    for (const option of Array.isArray(raw.options) ? raw.options : []) {
+      if (!isObject(option)) continue;
+      const label = str(option.label);
+      if (label !== undefined) {
+        options.push({ label, description: str(option.description), preview: str(option.preview) });
+      }
+    }
+    questions.push({ question, header: str(raw.header), options, multiSelect: raw.multiSelect === true });
+  }
+  return questions;
+}
+
 export interface QuestionAnswer {
   question: string;
   /** Absent while unanswered, and when the result text does not hold this question. */
@@ -100,8 +134,7 @@ export interface QuestionAnswer {
 
 /** Pairs each question of an `AskUserQuestion` call with its answer, read from the result text `"<question>"="<answer>", … . <instruction>`. */
 export function questionAnswers(input: unknown, result: string | undefined): QuestionAnswer[] {
-  const raw = isObject(input) && Array.isArray(input.questions) ? input.questions : [];
-  const questions = raw.flatMap((item) => (isObject(item) ? (str(item.question) ?? []) : []));
+  const questions = parseQuestions(input).map((item) => item.question);
   if (result === undefined) return questions.map((question) => ({ question }));
   const marks = questions.map((question) => {
     const mark = `"${question}"="`;

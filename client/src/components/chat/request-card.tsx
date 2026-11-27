@@ -2,61 +2,32 @@ import { MARKDOWN_COMPONENTS } from '@/components/chat/blocks';
 import type { ApprovalDecision, QuestionAnswers } from '@arcremote/shared/api';
 import type { PendingRequest } from '@arcremote/shared/events';
 import { useMutation } from '@tanstack/react-query';
-import { CircleHelpIcon, ShieldAlertIcon } from 'lucide-react';
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  CheckIcon,
+  CircleHelpIcon,
+  ClipboardCheckIcon,
+  PencilIcon,
+  ShieldAlertIcon,
+  XIcon,
+} from 'lucide-react';
+import { type ReactNode, useState } from 'react';
 import { Streamdown } from 'streamdown';
 import { errorMessage, resolveRequest } from '@/api';
 import { Button } from '@/components/ui/button';
 import { CodeBlock, CodeBlockContent } from '@/components/ui/code-block';
-import { Input } from '@/components/ui/input';
-import { Item, ItemContent, ItemDescription, ItemFooter, ItemHeader, ItemMedia, ItemTitle } from '@/components/ui/item';
+import { Item, ItemContent, ItemDescription, ItemFooter, ItemMedia, ItemTitle } from '@/components/ui/item';
+import { Textarea } from '@/components/ui/textarea';
 import { clearStoredState, useStoredState } from '@/hooks/use-stored-state';
+import { cn } from '@/lib/utils';
+import { parseQuestions, type Question, str } from './tool-activity';
 
 export interface RequestCardProps {
   machineId: string;
   projectId: string;
   sessionId: string;
   request: PendingRequest;
-}
-
-interface QuestionOption {
-  label: string;
-  description?: string;
-  preview?: string;
-}
-
-interface Question {
-  question: string;
-  header?: string;
-  options: QuestionOption[];
-  multiSelect: boolean;
-}
-
-function str(value: unknown): string | undefined {
-  return typeof value === 'string' ? value : undefined;
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
-}
-
-function parseQuestions(input: Record<string, unknown>): Question[] {
-  if (!Array.isArray(input.questions)) return [];
-  const questions: Question[] = [];
-  for (const raw of input.questions) {
-    if (!isObject(raw)) continue;
-    const question = str(raw.question);
-    if (question === undefined) continue;
-    const options: QuestionOption[] = [];
-    for (const option of Array.isArray(raw.options) ? raw.options : []) {
-      if (!isObject(option)) continue;
-      const label = str(option.label);
-      if (label !== undefined) {
-        options.push({ label, description: str(option.description), preview: str(option.preview) });
-      }
-    }
-    questions.push({ question, header: str(raw.header), options, multiSelect: raw.multiSelect === true });
-  }
-  return questions;
 }
 
 function inputPreview(request: PendingRequest): string {
@@ -151,16 +122,64 @@ function ApprovalCard(props: RequestCardProps) {
 
 interface Answer {
   selected: string[];
+  /** "Other" is picked, so the typed text is part of the answer. */
+  other?: boolean;
   text: string;
 }
 
 const EMPTY_ANSWER: Answer = { selected: [], text: '' };
 
-// A multi-select answer joins the picked labels and the typed text; a single-select one is the typed text or the pick.
+// Past a pick, a single-select question moves on after this long, so the tick shows before the next question replaces it.
+const ADVANCE_DELAY_MS = 120;
+
+// An option question joins the picked labels and, with "Other" on, the typed text; a question without options is the typed text.
 function answerValue(question: Question, answer: Answer): string {
   const typed = answer.text.trim();
-  if (question.multiSelect) return [...answer.selected, typed].filter((part) => part !== '').join(', ');
-  return typed !== '' ? typed : (answer.selected[0] ?? '');
+  if (question.options.length === 0) return typed;
+  return [...answer.selected, answer.other ? typed : ''].filter((part) => part !== '').join(', ');
+}
+
+function Choice({
+  picked,
+  label,
+  description,
+  onPick,
+  children,
+}: {
+  picked: boolean;
+  label: string;
+  description?: string;
+  onPick: () => void;
+  children?: ReactNode;
+}) {
+  return (
+    <div
+      className={cn(
+        'min-w-0 overflow-hidden rounded-lg border transition-colors',
+        picked ? 'border-primary bg-muted' : 'hover:bg-muted/50',
+      )}
+    >
+      <button
+        type="button"
+        className="flex min-h-10 w-full items-start gap-2.5 px-3 py-2.5 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+        onClick={onPick}
+      >
+        <span
+          className={cn(
+            'mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-[4px] border',
+            picked ? 'border-primary bg-primary text-primary-foreground' : 'border-input bg-background',
+          )}
+        >
+          {picked ? <CheckIcon className="size-3" strokeWidth={3} /> : null}
+        </span>
+        <span className="flex min-w-0 flex-col gap-0.5">
+          <span className="wrap-break-word font-medium text-sm">{label}</span>
+          {description ? <span className="wrap-break-word text-muted-foreground text-xs">{description}</span> : null}
+        </span>
+      </button>
+      {children}
+    </div>
+  );
 }
 
 function QuestionCard(props: RequestCardProps) {
@@ -169,132 +188,231 @@ function QuestionCard(props: RequestCardProps) {
   const busy = resolve.isPending || resolve.isSuccess;
   const questions = parseQuestions(request.input);
   const [answers, setAnswers] = useStoredState<Record<number, Answer>>(answersStorageKey(request.requestId), {});
+  // `step === total` is the review screen; below it, the question shown.
+  const [step, setStep] = useState(0);
+  const total = questions.length;
 
   const update = (index: number, change: (answer: Answer) => Answer) =>
     setAnswers((current) => ({ ...current, [index]: change(current[index] ?? EMPTY_ANSWER) }));
 
-  const toggle = (index: number, question: Question, label: string) =>
-    update(index, (answer) => {
-      // Picking an option of a single-select question replaces whatever was typed or picked before.
-      if (!question.multiSelect) return { selected: answer.selected.includes(label) ? [] : [label], text: '' };
-      const selected = answer.selected.includes(label)
-        ? answer.selected.filter((other) => other !== label)
-        : [...answer.selected, label];
-      return { ...answer, selected };
-    });
+  const pick = (index: number, question: Question, label: string) => {
+    if (busy) return;
+    if (question.multiSelect) {
+      update(index, (answer) => ({
+        ...answer,
+        selected: answer.selected.includes(label)
+          ? answer.selected.filter((other) => other !== label)
+          : [...answer.selected, label],
+      }));
+      return;
+    }
+    update(index, (answer) => ({ ...answer, selected: [label], other: false }));
+    setTimeout(() => setStep((current) => Math.min(current + 1, total)), ADVANCE_DELAY_MS);
+  };
+
+  const toggleOther = (index: number, question: Question) => {
+    if (busy) return;
+    update(index, (answer) =>
+      question.multiSelect ? { ...answer, other: !answer.other } : { ...answer, selected: [], other: true },
+    );
+  };
 
   const values = questions.map((question, index) => answerValue(question, answers[index] ?? EMPTY_ANSWER));
-  const complete = questions.length > 0 && values.every((value) => value !== '');
+  const answered = values.filter((value) => value !== '').length;
 
+  // A question left blank is left out; the SDK reads it as unanswered. No answers at all is what the machine resolves as a refusal.
   const submit = () => {
     const body: Record<string, string> = {};
     questions.forEach((question, index) => {
-      body[question.question] = values[index] ?? '';
+      const value = values[index];
+      if (value) body[question.question] = value;
     });
     resolve.mutate({ answers: body });
   };
+  const dismiss = () => resolve.mutate({ answers: {} });
+
+  const reviewing = step >= total;
+  const index = Math.min(step, total - 1);
+  const question = questions[index];
+  const answer = answers[index] ?? EMPTY_ANSWER;
 
   return (
-    <Item variant="outline" className="min-w-0 bg-background">
-      <ItemHeader className="justify-start">
-        <ItemMedia variant="icon">
-          <CircleHelpIcon />
-        </ItemMedia>
-        <ItemTitle className="line-clamp-none wrap-break-word">{request.title ?? 'Claude has a question'}</ItemTitle>
-      </ItemHeader>
-      <form
-        className="flex min-w-0 basis-full flex-col gap-4"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (complete && !busy) submit();
-        }}
-      >
-        {questions.map((question, index) => {
-          const answer = answers[index] ?? EMPTY_ANSWER;
-          const preview = question.options.find((option) => answer.selected.includes(option.label) && option.preview);
-          return (
-            <fieldset key={index} className="flex min-w-0 flex-col gap-2" disabled={busy}>
-              <legend className="mb-2 flex min-w-0 flex-col gap-0.5">
-                {question.header ? (
-                  <span className="font-medium text-muted-foreground text-xs">{question.header}</span>
-                ) : null}
-                <span className="wrap-break-word font-medium text-sm">{question.question}</span>
-                {question.multiSelect ? (
-                  <span className="text-muted-foreground text-xs">Choose any that apply.</span>
-                ) : null}
-              </legend>
-              {question.options.map((option) => {
-                const picked = answer.selected.includes(option.label);
-                return (
-                  <Button
-                    key={option.label}
-                    type="button"
-                    variant={picked ? 'secondary' : 'outline'}
-                    aria-pressed={picked}
-                    className="h-auto min-h-10 w-full flex-col items-start gap-0.5 whitespace-normal px-3 py-2 text-left"
-                    onClick={() => toggle(index, question, option.label)}
-                  >
-                    <span className="wrap-break-word">{option.label}</span>
-                    {option.description ? (
-                      <span className="wrap-break-word font-normal text-muted-foreground text-xs">
-                        {option.description}
-                      </span>
-                    ) : null}
-                  </Button>
-                );
-              })}
-              {preview?.preview ? (
-                <div className="min-w-0 rounded-lg border px-3 py-2 text-sm">
-                  <Streamdown
-                    mode="static"
-                    components={MARKDOWN_COMPONENTS}
-                    className="min-w-0 max-w-full wrap-break-word"
-                  >
-                    {preview.preview}
-                  </Streamdown>
-                </div>
-              ) : null}
-              <Input
-                className="h-10"
-                value={answer.text}
-                placeholder={question.options.length > 0 ? 'Or type your own answer' : 'Type your answer'}
-                aria-label={`Your own answer to: ${question.question}`}
-                onChange={(event) => {
-                  const text = event.target.value;
-                  // Typing an answer to a single-select question drops the picked option: only one of them is sent.
-                  update(index, (current) => ({
-                    selected: question.multiSelect || text.trim() === '' ? current.selected : [],
-                    text,
-                  }));
-                }}
+    <div className="flex max-h-[70dvh] min-w-0 flex-col overflow-hidden rounded-lg border bg-background shadow-xs">
+      <div className="flex shrink-0 items-center gap-2 border-b px-3 py-2">
+        {reviewing ? (
+          <ClipboardCheckIcon className="size-4 shrink-0" />
+        ) : (
+          <CircleHelpIcon className="size-4 shrink-0" />
+        )}
+        <span className="min-w-0 flex-1 truncate font-medium text-sm">
+          {reviewing ? 'Review your answers' : (request.title ?? 'Claude has a question')}
+        </span>
+        {total > 1 && !reviewing ? (
+          <span className="shrink-0 text-muted-foreground text-xs tabular-nums">
+            {index + 1} / {total}
+          </span>
+        ) : null}
+      </div>
+      {total > 1 ? (
+        <div className="flex shrink-0 items-center gap-1.5 px-3 pt-1">
+          {questions.map((_, at) => (
+            <button key={at} type="button" className="flex-1 py-2" onClick={() => setStep(at)}>
+              <span
+                className={cn(
+                  'block h-1.5 rounded-full transition-colors',
+                  !reviewing && at === index ? 'bg-primary' : values[at] ? 'bg-primary/40' : 'bg-muted-foreground/20',
+                )}
               />
-            </fieldset>
-          );
-        })}
-        {questions.length === 0 ? (
+            </button>
+          ))}
+          <button
+            type="button"
+            className={cn('-mr-1 shrink-0 p-1', reviewing ? 'text-foreground' : 'text-muted-foreground')}
+            onClick={() => setStep(total)}
+          >
+            <ClipboardCheckIcon className="size-4" />
+          </button>
+        </div>
+      ) : null}
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
+        {total === 0 ? (
           <p className="text-muted-foreground text-sm">This question arrived without any content.</p>
+        ) : reviewing ? (
+          questions.map((item, at) => (
+            <div key={at} className="flex min-w-0 flex-col gap-1.5 rounded-lg border p-3">
+              <div className="flex min-w-0 items-start gap-2">
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  {item.header ? <span className="text-muted-foreground text-xs">{item.header}</span> : null}
+                  <span className="wrap-break-word font-medium text-sm">{item.question}</span>
+                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-10 shrink-0 md:h-8"
+                  disabled={busy}
+                  onClick={() => setStep(at)}
+                >
+                  <PencilIcon />
+                  Edit
+                </Button>
+              </div>
+              {values[at] ? (
+                <p className="whitespace-pre-wrap wrap-break-word text-sm">
+                  <span className="text-muted-foreground">→ </span>
+                  <span className="font-medium">{values[at]}</span>
+                </p>
+              ) : (
+                <p className="text-muted-foreground text-sm italic">No answer</p>
+              )}
+            </div>
+          ))
+        ) : question ? (
+          <>
+            <div className="flex min-w-0 flex-col gap-0.5">
+              {question.header ? <span className="text-muted-foreground text-xs">{question.header}</span> : null}
+              <span className="wrap-break-word font-medium text-sm">{question.question}</span>
+              {question.multiSelect ? (
+                <span className="text-muted-foreground text-xs">Choose any that apply.</span>
+              ) : null}
+            </div>
+            {question.options.length > 0 ? (
+              <div className="flex min-w-0 flex-col gap-2">
+                {question.options.map((option) => (
+                  <Choice
+                    key={option.label}
+                    picked={answer.selected.includes(option.label)}
+                    label={option.label}
+                    description={option.description}
+                    onPick={() => pick(index, question, option.label)}
+                  >
+                    {option.preview?.trim() ? (
+                      <div className="border-t py-2 pr-3 pl-9 text-muted-foreground text-xs">
+                        <Streamdown
+                          mode="static"
+                          components={MARKDOWN_COMPONENTS}
+                          className="min-w-0 max-w-full wrap-break-word"
+                        >
+                          {option.preview}
+                        </Streamdown>
+                      </div>
+                    ) : null}
+                  </Choice>
+                ))}
+                <Choice
+                  picked={answer.other === true}
+                  label="Other…"
+                  description="Type your own answer"
+                  onPick={() => toggleOther(index, question)}
+                >
+                  {answer.other ? (
+                    <div className="border-t p-2">
+                      <Textarea
+                        className="min-h-14"
+                        value={answer.text}
+                        placeholder="Type your answer"
+                        disabled={busy}
+                        onChange={(event) => update(index, (current) => ({ ...current, text: event.target.value }))}
+                      />
+                    </div>
+                  ) : null}
+                </Choice>
+              </div>
+            ) : (
+              <Textarea
+                className="min-h-16"
+                value={answer.text}
+                placeholder="Type your answer"
+                disabled={busy}
+                onChange={(event) => update(index, (current) => ({ ...current, text: event.target.value }))}
+              />
+            )}
+          </>
         ) : null}
         {resolve.isError ? <InlineError error={resolve.error} /> : null}
-        <div className="flex justify-end">
-          {questions.length === 0 ? (
-            // Nothing can be answered; an empty set of answers is what the machine resolves as a refusal.
+      </div>
+      <div className="flex shrink-0 items-center justify-between gap-2 border-t px-3 py-2">
+        <Button
+          type="button"
+          variant="ghost"
+          className="h-10 text-destructive hover:bg-destructive/10 hover:text-destructive md:h-8"
+          disabled={busy}
+          onClick={dismiss}
+        >
+          <XIcon />
+          Dismiss
+        </Button>
+        {total > 0 ? (
+          <div className="flex items-center gap-2">
             <Button
               type="button"
               variant="outline"
-              className="h-10 px-4"
-              disabled={busy}
-              onClick={() => resolve.mutate({ answers: {} })}
+              className="h-10 md:h-8"
+              disabled={busy || step === 0}
+              onClick={() => setStep((current) => Math.max(0, current - 1))}
             >
-              Dismiss
+              <ArrowLeftIcon />
+              Back
             </Button>
-          ) : (
-            <Button type="submit" className="h-10 px-4" disabled={!complete || busy}>
-              Send answer
-            </Button>
-          )}
-        </div>
-      </form>
-    </Item>
+            {reviewing ? (
+              <Button type="button" className="h-10 md:h-8" disabled={busy || answered === 0} onClick={submit}>
+                Send answers
+                <CheckIcon />
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                className="h-10 md:h-8"
+                onClick={() => setStep((current) => Math.min(current + 1, total))}
+              >
+                {index === total - 1 ? 'Review' : 'Next'}
+                <ArrowRightIcon />
+              </Button>
+            )}
+          </div>
+        ) : null}
+      </div>
+    </div>
   );
 }
 
