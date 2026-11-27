@@ -13,6 +13,7 @@
 ### Fixed
 
 - A permission mode or model changed on a running session is written to its event log, so a viewer that reconnects shows the new value.
+- Starting a session in bypass permissions mode no longer logs a `CLAUDE_SDK_CAN_USE_TOOL_SHADOWED` warning.
 
 ## 1.0.0
 

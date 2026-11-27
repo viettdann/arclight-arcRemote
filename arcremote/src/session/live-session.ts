@@ -92,6 +92,16 @@ class InputQueue implements AsyncIterable<SDKUserMessage> {
 
 const CLOSE_WAIT_MS = 5_000;
 
+// The SDK has no option to silence this; `canUseTool` must stay set because the mode can leave bypass mid-session.
+const CAN_USE_TOOL_SHADOWED = 'CLAUDE_SDK_CAN_USE_TOOL_SHADOWED';
+const emitWarning = process.emitWarning.bind(process) as (...args: unknown[]) => void;
+process.emitWarning = ((warning: string | Error, ...rest: unknown[]) => {
+  const code = (rest[0] as { code?: unknown } | null | undefined)?.code;
+  // The same code also flags bare `allowedTools` entries, a real gap that must still be reported.
+  if (code === CAN_USE_TOOL_SHADOWED && String(warning).includes("'bypassPermissions'")) return;
+  emitWarning(warning, ...rest);
+}) as typeof process.emitWarning;
+
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }

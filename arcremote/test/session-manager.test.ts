@@ -263,3 +263,25 @@ test('closeIdle waits for no subscriber, an idle state, no pending request and n
   expect(manager.live(SID)).toBeNull();
   expect(getWebSession(db, SID)?.lastWriteMs).toBe(300);
 });
+
+test('only the bypassPermissions variant of the canUseTool-shadowed warning is dropped', async () => {
+  const seen: string[] = [];
+  const onWarning = (warning: Error) => seen.push(warning.message);
+  process.on('warning', onWarning);
+  try {
+    process.emitWarning("canUseTool will not be invoked: permissionMode 'bypassPermissions' auto-approves", {
+      code: 'CLAUDE_SDK_CAN_USE_TOOL_SHADOWED',
+    });
+    process.emitWarning('canUseTool will not be invoked for: Bash. Bare allowedTools entries auto-approve', {
+      code: 'CLAUDE_SDK_CAN_USE_TOOL_SHADOWED',
+    });
+    process.emitWarning('unrelated', { type: 'DeprecationWarning', code: 'OTHER' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  } finally {
+    process.off('warning', onWarning);
+  }
+  expect(seen).toEqual([
+    'canUseTool will not be invoked for: Bash. Bare allowedTools entries auto-approve',
+    'unrelated',
+  ]);
+});
