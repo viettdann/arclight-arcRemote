@@ -199,7 +199,7 @@ function ProjectTree({ machineId, onNavigate }: { machineId: string; onNavigate:
     <SidebarGroup>
       <SidebarGroupLabel>Folders</SidebarGroupLabel>
       <SidebarGroupAction
-        className="top-2 right-2 w-8 md:top-3.5 md:right-3 md:w-5"
+        className="top-2 right-2 w-8 md:top-3 md:right-2.5 md:w-6"
         aria-label="Open a folder"
         onClick={() => setPicking(true)}
       >
@@ -370,12 +370,12 @@ function SessionList({
               >
                 <span className="truncate">{sessionTitle(session)}</span>
                 <span className="flex min-w-0 items-center gap-1">
-                  <Badge variant="outline" className="h-4 px-1.5 text-[0.65rem]">
+                  <Badge variant="outline" className="h-4.5 px-1.5 text-[0.6875rem] leading-none">
                     {session.kind === 'web' ? 'Web' : 'Local'}
                   </Badge>
                   <StateBadge state={session.state} />
                   {session.archived ? (
-                    <Badge variant="secondary" className="h-4 px-1.5 text-[0.65rem]">
+                    <Badge variant="secondary" className="h-4.5 px-1.5 text-[0.6875rem] leading-none">
                       Archived
                     </Badge>
                   ) : null}
@@ -423,13 +423,13 @@ function SessionList({
 function StateBadge({ state }: { state: SessionSummary['state'] }) {
   if (state === 'running') {
     return (
-      <Badge variant="secondary" className="h-4 px-1.5 text-[0.65rem]">
+      <Badge variant="secondary" className="h-4.5 px-1.5 text-[0.6875rem] leading-none">
         Running
       </Badge>
     );
   }
   if (state === 'requires_action') {
-    return <Badge className="h-4 px-1.5 text-[0.65rem]">Needs input</Badge>;
+    return <Badge className="h-4.5 px-1.5 text-[0.6875rem] leading-none">Needs input</Badge>;
   }
   return null;
 }

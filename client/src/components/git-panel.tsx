@@ -168,7 +168,7 @@ function Changes({ machineId, projectId, files }: { machineId: string; projectId
                   onClick={() => setExpanded(isOpen ? null : file.path)}
                 >
                   <ChevronRightIcon className={cn('size-4 shrink-0 transition-transform', isOpen && 'rotate-90')} />
-                  <span className="min-w-0 flex-1 break-all font-mono text-xs">{file.path}</span>
+                  <span className="min-w-0 flex-1 wrap-anywhere font-mono text-xs">{file.path}</span>
                   <Badge variant="outline" className="font-mono">
                     {changeLabel(file)}
                   </Badge>

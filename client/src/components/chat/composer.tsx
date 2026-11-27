@@ -93,7 +93,7 @@ const MODE_OPTIONS: { mode: PermissionMode; description: string }[] = [
 const TOOL_BUTTON = 'size-7 shrink-0 pointer-coarse:size-9';
 const MENU_ITEM = 'pointer-coarse:min-h-10';
 const PICKER_TRIGGER =
-  'h-6 shrink gap-1 rounded-md border px-2 font-normal text-muted-foreground text-xs pointer-coarse:h-9 [&_svg]:size-3.5';
+  'h-6 min-w-0 shrink gap-1 rounded-md border px-2 font-normal text-muted-foreground text-xs pointer-coarse:h-9 [&_svg]:size-3.5 max-sm:[&>svg:last-child:not(:first-child)]:hidden';
 // Used with `focusableWhenDisabled`, which disables through `aria-disabled`: a real `:disabled` child fades the whole input group.
 const SOFT_DISABLED = 'aria-disabled:pointer-events-none aria-disabled:opacity-50';
 
@@ -840,7 +840,11 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
               <DropdownMenu>
                 <DropdownMenuTrigger
                   render={
-                    <Button variant="ghost" className={`${PICKER_TRIGGER} min-w-0`} aria-label="Attach an image" />
+                    <Button
+                      variant="ghost"
+                      className={`${PICKER_TRIGGER} min-w-6 shrink-0 pointer-coarse:min-w-9`}
+                      aria-label="Attach an image"
+                    />
                   }
                 >
                   <PlusIcon />
@@ -890,7 +894,14 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
               </DropdownMenu>
               <DropdownMenu>
                 <DropdownMenuTrigger
-                  render={<Button variant="ghost" className={PICKER_TRIGGER} aria-label={`Model: ${modelLabel}`} />}
+                  // The model name is short and tells sessions apart, so the permission mode gives way first on a narrow screen.
+                  render={
+                    <Button
+                      variant="ghost"
+                      className={`${PICKER_TRIGGER} shrink-0`}
+                      aria-label={`Model: ${modelLabel}`}
+                    />
+                  }
                 >
                   <CpuIcon />
                   <span className="min-w-0 max-w-[16ch] truncate">{modelLabel}</span>

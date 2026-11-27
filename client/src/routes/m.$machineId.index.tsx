@@ -91,7 +91,7 @@ function ProjectsPage() {
                   className="flex min-h-14 min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-md px-3 py-2 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <span className="truncate font-medium text-sm">{project.name}</span>
-                  <span className="break-all font-mono text-muted-foreground text-xs">{project.path}</span>
+                  <span className="wrap-anywhere font-mono text-muted-foreground text-xs">{project.path}</span>
                 </Link>
                 <Button
                   variant="ghost"
@@ -126,7 +126,7 @@ function ProjectsPage() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Remove this folder from the list?</AlertDialogTitle>
-            <AlertDialogDescription className="min-w-0 break-all">
+            <AlertDialogDescription className="min-w-0 wrap-anywhere">
               {removing?.path ?? 'This folder'} is removed from arcRemote's folder list on this machine. Its files and
               Claude Code sessions stay on disk; opening the folder again brings them back.
             </AlertDialogDescription>

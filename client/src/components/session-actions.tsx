@@ -138,6 +138,8 @@ export function SessionActions({
             className="h-10 md:h-8"
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
+              // Enter during IME composition confirms a candidate, not the rename.
+              if (event.nativeEvent.isComposing) return;
               if (event.key === 'Enter') {
                 event.preventDefault();
                 endRename(true);
