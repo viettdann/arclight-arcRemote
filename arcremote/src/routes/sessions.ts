@@ -209,7 +209,7 @@ export function sessionRoutes(deps: AppDeps): Hono {
     const info = await getSessionInfo(fork.sessionId, { dir: project.path });
     insertWebSession(db, {
       sessionId: fork.sessionId,
-      permissionMode: source?.permissionMode ?? 'default',
+      permissionMode: source?.permissionMode ?? 'bypassPermissions',
       model: source?.model ?? null,
       lastWriteMs: info?.lastModified ?? null,
     });

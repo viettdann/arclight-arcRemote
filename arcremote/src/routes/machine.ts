@@ -1,7 +1,7 @@
 import { readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import type { DirsResponse, MachineStatus } from '@arcremote/shared/api';
+import type { DirsResponse, MachineStatus, ModelsResponse } from '@arcremote/shared/api';
 import { type Context, Hono } from 'hono';
 import type { AppDeps } from '../app';
 import { ripgrepAvailable } from '../mentions';
@@ -38,6 +38,8 @@ export function machineRoutes(deps: AppDeps): Hono {
     };
     return c.json(status);
   });
+
+  app.get('/models', async (c) => c.json((await deps.manager.models()) satisfies ModelsResponse));
 
   app.get('/dirs', async (c) => {
     const requested = c.req.query('path') || homedir();

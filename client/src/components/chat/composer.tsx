@@ -2,6 +2,7 @@ import {
   IMAGE_MEDIA_TYPES,
   MAX_IMAGE_BYTES,
   MAX_IMAGES,
+  type ModelsResponse,
   type PermissionMode,
   type SessionRunState,
   type SessionSummary,
@@ -11,13 +12,16 @@ import { keepPreviousData, type QueryClient, useMutation, useQuery, useQueryClie
 import {
   ArrowUpIcon,
   CameraIcon,
+  CheckIcon,
+  ChevronDownIcon,
   CpuIcon,
   ImageIcon,
   Loader2Icon,
   PlusIcon,
-  ShieldIcon,
+  ShieldCheckIcon,
   SquareIcon,
   XIcon,
+  ZapIcon,
 } from 'lucide-react';
 import { type ClipboardEvent, type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
@@ -28,6 +32,7 @@ import {
   getContextUsage,
   interruptSession,
   listMentions,
+  listModels,
   qk,
   sendMessage,
   setModel,
@@ -54,8 +59,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
@@ -78,10 +81,19 @@ const MODE_LABELS: Record<PermissionMode, string> = {
   dontAsk: "Don't ask",
   auto: 'Auto',
 };
-const MODE_ORDER: PermissionMode[] = ['default', 'acceptEdits', 'plan', 'bypassPermissions', 'dontAsk', 'auto'];
+const DEFAULT_MODE: PermissionMode = 'bypassPermissions';
+// Only the modes that rarely stop for approval are offered; a session can still report the others.
+const MODE_OPTIONS: { mode: PermissionMode; description: string }[] = [
+  { mode: 'bypassPermissions', description: 'Run every tool without asking' },
+  { mode: 'auto', description: 'Run safe actions, block risky ones' },
+  { mode: 'acceptEdits', description: 'Edit files without asking, ask for the rest' },
+];
 
-const TOOL_BUTTON = 'size-10 shrink-0';
-const MENU_ITEM = 'min-h-10';
+// Sizes follow MTC's composer: compact on a pointer, touch-sized on a coarse pointer.
+const TOOL_BUTTON = 'size-7 shrink-0 pointer-coarse:size-9';
+const MENU_ITEM = 'pointer-coarse:min-h-10';
+const PICKER_TRIGGER =
+  'h-6 shrink gap-1 rounded-md border px-2 font-normal text-muted-foreground text-xs pointer-coarse:h-9 [&_svg]:size-3.5';
 // Used with `focusableWhenDisabled`, which disables through `aria-disabled`: a real `:disabled` child fades the whole input group.
 const SOFT_DISABLED = 'aria-disabled:pointer-events-none aria-disabled:opacity-50';
 
@@ -94,6 +106,9 @@ interface DraftImage {
 
 interface StoredDraft {
   text: string;
+  /** New-session drafts only: the mode and model the session will start with. */
+  mode?: PermissionMode;
+  model?: string;
 }
 
 let imageCounter = 0;
@@ -111,29 +126,37 @@ function toDraftImages(files: File[]): DraftImage[] {
   return files.map((file) => ({ id: nextImageId(), file, url: URL.createObjectURL(file) }));
 }
 
-function storedDraftText(key: string): string | null {
+function storedDraft(key: string): Partial<StoredDraft> {
   try {
     const raw = localStorage.getItem(key);
-    if (raw === null) return null;
-    const text = (JSON.parse(raw) as Partial<StoredDraft>).text;
-    return typeof text === 'string' ? text : null;
+    if (raw === null) return {};
+    const stored = JSON.parse(raw) as Partial<StoredDraft>;
+    return {
+      text: typeof stored.text === 'string' ? stored.text : undefined,
+      mode: MODE_OPTIONS.some((option) => option.mode === stored.mode) ? stored.mode : undefined,
+      model: typeof stored.model === 'string' ? stored.model : undefined,
+    };
   } catch {
-    return null;
+    return {};
   }
 }
 
-function writeDraftText(key: string, text: string): void {
+function writeStoredDraft(key: string, draft: StoredDraft): void {
   try {
-    if (text === '') localStorage.removeItem(key);
-    else localStorage.setItem(key, JSON.stringify({ text } satisfies StoredDraft));
+    if (draft.text === '' && draft.mode === undefined && draft.model === undefined) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(draft));
   } catch {
     // Storage can be blocked entirely (private mode); a draft that cannot be stored is only lost on reload.
   }
 }
 
 /** The text goes to localStorage, which reads synchronously for the first render; the images go to IndexedDB. */
-function writeDraft(key: string, draft: { text: string; images: DraftImage[] }, withImages: boolean): void {
-  writeDraftText(key, draft.text);
+function writeDraft(
+  key: string,
+  draft: { text: string; images: DraftImage[]; mode?: PermissionMode; model?: string },
+  withImages: boolean,
+): void {
+  writeStoredDraft(key, { text: draft.text, mode: draft.mode, model: draft.model });
   if (withImages)
     void saveDraftImages(
       key,
@@ -151,6 +174,12 @@ const carriedDrafts = new Map<string, CarriedDraft>();
 
 function revoke(images: DraftImage[]): void {
   for (const image of images) if (image.url.startsWith('blob:')) URL.revokeObjectURL(image.url);
+}
+
+function modelsError(error: unknown): string {
+  // arcremote 1.0.0 has no model list; its sessions still report one while they run.
+  if (error instanceof ApiError && error.code === 'not_found') return 'Update arcremote to pick a model here';
+  return errorMessage(error);
 }
 
 function failed(title: string) {
@@ -240,7 +269,7 @@ function SuggestionList({
           type="button"
           role="option"
           aria-selected={index === active}
-          className="flex min-h-10 w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-none aria-selected:bg-accent aria-selected:text-accent-foreground"
+          className="flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 pointer-coarse:min-h-10 text-left text-sm outline-none aria-selected:bg-accent aria-selected:text-accent-foreground"
           // Keeps the caret in the text area: a tap on a suggestion must not close the keyboard.
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => onPick(index)}
@@ -300,7 +329,7 @@ function ContextMeter({
         render={<button type="button" />}
         onClick={() => setOpen(true)}
         aria-label={`Context used: ${percent}%`}
-        className="flex h-10 min-w-10 shrink-0 items-center justify-center rounded-lg px-1.5 text-muted-foreground text-xs tabular-nums outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+        className="flex h-7 shrink-0 items-center justify-center rounded-md px-1.5 pointer-coarse:h-9 text-muted-foreground text-xs tabular-nums outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
       >
         {percent}%
       </HoverCardTrigger>
@@ -388,21 +417,29 @@ interface Outgoing {
 function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onForked }: ComposerProps) {
   const queryClient = useQueryClient();
   const storageKey = draftStorageKey(sessionId ?? `new:${projectId}`);
-  const [initialText] = useState(() => storedDraftText(storageKey) ?? '');
+  const [initial] = useState(() => storedDraft(storageKey));
+  const initialText = initial.text ?? '';
   const [text, setText] = useState(initialText);
   const [images, setImages] = useState<DraftImage[]>([]);
   const [caret, setCaret] = useState(initialText.length);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [highlight, setHighlight] = useState({ signature: '', index: 0 });
   const [conflict, setConflict] = useState<Outgoing | null>(null);
-  const [modeOverride, setModeOverride] = useState<{ base: PermissionMode | null; value: PermissionMode } | null>(null);
-  const [modelOverride, setModelOverride] = useState<{ base: string | null; value: string } | null>(null);
+  // A new session has no stream, so its overrides keep base null and are the choices its draft stores.
+  const [modeOverride, setModeOverride] = useState<{ base: PermissionMode | null; value: PermissionMode } | null>(() =>
+    sessionId === null && initial.mode ? { base: null, value: initial.mode } : null,
+  );
+  const [modelOverride, setModelOverride] = useState<{ base: string | null; value: string } | null>(() =>
+    sessionId === null && initial.model ? { base: null, value: initial.model } : null,
+  );
+  const draftMode = sessionId === null ? modeOverride?.value : undefined;
+  const draftModel = sessionId === null ? modelOverride?.value : undefined;
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const libraryRef = useRef<HTMLInputElement>(null);
   const cameraRef = useRef<HTMLInputElement>(null);
-  const latest = useRef({ text, images });
-  latest.current = { text, images };
+  const latest = useRef({ text, images, mode: draftMode, model: draftModel });
+  latest.current = { text, images, mode: draftMode, model: draftModel };
   // Set when the draft has moved on (session created or forked): the unmount write must not bring it back.
   const draftClosed = useRef(false);
   // Until the stored images are read, a write would replace them with the empty list the composer starts with.
@@ -412,10 +449,11 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      if (!draftClosed.current) writeDraft(storageKey, { text, images }, imagesLoaded);
+      if (!draftClosed.current)
+        writeDraft(storageKey, { text, images, mode: draftMode, model: draftModel }, imagesLoaded);
     }, DRAFT_WRITE_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [storageKey, text, images, imagesLoaded]);
+  }, [storageKey, text, images, draftMode, draftModel, imagesLoaded]);
 
   // An effect, not the initial state: object URLs made during render would be revoked by StrictMode's simulated unmount.
   useEffect(() => {
@@ -450,19 +488,24 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
   );
 
   // No stream event follows a change on a session that is not live, so the answer of the call is shown until one does.
-  // A session that is not live reports no mode on its stream; the machine's stored values say how the next send will start it.
   const sessions = useQuery({
     queryKey: qk.sessions(machineId, projectId),
     queryFn: () => listSessions(machineId, projectId),
     enabled: sessionId !== null,
   });
   const stored = sessions.data?.find((session) => session.sessionId === sessionId);
+  // A stopped session's log still holds the mode it last ran with; the machine's stored value is the one its next start uses.
+  const stopped = stored !== undefined && stored.state === null;
+  const reportedMode = stopped ? (stored.permissionMode ?? null) : state.permissionMode;
+  const reportedModel = stopped ? (stored.model ?? null) : state.model;
   const mode =
     modeOverride && modeOverride.base === state.permissionMode
       ? modeOverride.value
-      : (state.permissionMode ?? stored?.permissionMode ?? 'default');
+      : (reportedMode ?? stored?.permissionMode ?? DEFAULT_MODE);
   const model =
-    modelOverride && modelOverride.base === state.model ? modelOverride.value : (state.model ?? stored?.model ?? null);
+    modelOverride && modelOverride.base === state.model
+      ? modelOverride.value
+      : (reportedModel ?? stored?.model ?? null);
   // An override whose base the stream has left is dropped: the stream returning to that base later must not revive it.
   useEffect(() => {
     if (modeOverride && modeOverride.base !== state.permissionMode) setModeOverride(null);
@@ -470,7 +513,18 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
   useEffect(() => {
     if (modelOverride && modelOverride.base !== state.model) setModelOverride(null);
   }, [modelOverride, state.model]);
-  const currentModel = state.models.find((entry) => entry.value === model || entry.resolvedModel === model);
+  // A session that is not live has reported no models, so the machine's last known list stands in.
+  const knownModels = useQuery({
+    queryKey: qk.models(machineId),
+    queryFn: () => listModels(machineId),
+    enabled: state.models.length === 0,
+    retry: false,
+    // An empty list is read again on the next mount: a session started since then has stored one.
+    staleTime: (query) => ((query.state.data?.length ?? 0) > 0 ? Number.POSITIVE_INFINITY : 0),
+  });
+  const models: ModelsResponse = state.models.length > 0 ? state.models : (knownModels.data ?? []);
+  const currentModel = models.find((entry) => entry.value === model || entry.resolvedModel === model);
+  const modelLabel = currentModel?.displayName ?? model ?? 'Default';
 
   const changeMode = useMutation({
     mutationFn: (next: PermissionMode) => {
@@ -516,7 +570,7 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
         images: unsentImages.map((image) => image.file),
       });
     }
-    writeDraft(draftStorageKey(forkId), latest.current, true);
+    writeDraft(draftStorageKey(forkId), { text: latest.current.text, images: latest.current.images }, true);
     closeDraft();
     onForked(forkId);
   });
@@ -546,7 +600,7 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
       revoke(outgoing.images);
       if (created === null) {
         // A composer that unmounted mid-send stored the text as a draft and can no longer clear it through its state.
-        if ((storedDraftText(storageKey) ?? '') === outgoing.rawText)
+        if ((storedDraft(storageKey).text ?? '') === outgoing.rawText)
           writeDraft(storageKey, { text: '', images: [] }, true);
         void queryClient.invalidateQueries({ queryKey: qk.sessions(machineId, projectId) });
         return;
@@ -781,11 +835,13 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
             onKeyDown={onKeyDown}
             onPaste={onPaste}
           />
-          <InputGroupAddon align="block-end" className="gap-1 px-1.5 pb-1.5">
-            <div className="flex min-w-0 flex-1 items-center gap-1">
+          <InputGroupAddon align="block-end" className="gap-2 px-2.5 pb-2">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
               <DropdownMenu>
                 <DropdownMenuTrigger
-                  render={<Button variant="ghost" size="icon" className={TOOL_BUTTON} aria-label="Attach an image" />}
+                  render={
+                    <Button variant="ghost" className={`${PICKER_TRIGGER} min-w-0`} aria-label="Attach an image" />
+                  }
                 >
                   <PlusIcon />
                 </DropdownMenuTrigger>
@@ -805,71 +861,72 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
                   render={
                     <Button
                       variant="ghost"
-                      className="h-10 min-w-10 shrink gap-1.5 px-2.5 font-normal text-muted-foreground"
+                      className={PICKER_TRIGGER}
                       aria-label={`Permission mode: ${MODE_LABELS[mode]}`}
                     />
                   }
                 >
-                  <ShieldIcon />
+                  {mode === 'bypassPermissions' ? <ZapIcon /> : <ShieldCheckIcon />}
                   <span className="min-w-0 truncate">{MODE_LABELS[mode]}</span>
+                  <ChevronDownIcon />
                 </DropdownMenuTrigger>
-                <DropdownMenuContent side="top" className="w-56">
-                  <DropdownMenuRadioGroup
-                    value={mode}
-                    onValueChange={(next: PermissionMode) => {
-                      if (next !== mode && !changeMode.isPending) changeMode.mutate(next);
-                    }}
-                  >
-                    {MODE_ORDER.map((option) => (
-                      <DropdownMenuRadioItem key={option} value={option} className={MENU_ITEM} closeOnClick>
-                        {MODE_LABELS[option]}
-                      </DropdownMenuRadioItem>
-                    ))}
-                  </DropdownMenuRadioGroup>
-                </DropdownMenuContent>
-              </DropdownMenu>
-              {state.models.length > 0 ? (
-                <DropdownMenu>
-                  <DropdownMenuTrigger
-                    render={
-                      <Button
-                        variant="ghost"
-                        className="h-10 min-w-10 shrink gap-1.5 px-2.5 font-normal text-muted-foreground"
-                        aria-label={`Model: ${currentModel?.displayName ?? model ?? 'default'}`}
-                      />
-                    }
-                  >
-                    <CpuIcon />
-                    <span className="hidden min-w-0 truncate sm:inline">
-                      {currentModel?.displayName ?? model ?? 'Model'}
-                    </span>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent side="top" className="w-64">
-                    <DropdownMenuRadioGroup
-                      value={currentModel?.value ?? model ?? ''}
-                      onValueChange={(next: string) => {
-                        if (next !== currentModel?.value && !changeModel.isPending) changeModel.mutate(next);
+                <DropdownMenuContent side="top" align="start" className="w-64">
+                  {MODE_OPTIONS.map((option) => (
+                    <DropdownMenuItem
+                      key={option.mode}
+                      className={MENU_ITEM}
+                      onClick={() => {
+                        if (option.mode !== mode && !changeMode.isPending) changeMode.mutate(option.mode);
                       }}
                     >
-                      {state.models.map((option) => (
-                        <DropdownMenuRadioItem
-                          key={option.value}
-                          value={option.value}
-                          className={MENU_ITEM}
-                          closeOnClick
-                        >
-                          <span className="flex min-w-0 flex-col">
-                            <span className="truncate">{option.displayName}</span>
-                            {option.description ? (
-                              <span className="truncate text-muted-foreground text-xs">{option.description}</span>
-                            ) : null}
-                          </span>
-                        </DropdownMenuRadioItem>
-                      ))}
-                    </DropdownMenuRadioGroup>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              ) : null}
+                      <CheckIcon className={option.mode === mode ? '' : 'opacity-0'} />
+                      <span className="flex min-w-0 flex-col">
+                        <span className="truncate">{MODE_LABELS[option.mode]}</span>
+                        <span className="truncate text-muted-foreground text-xs">{option.description}</span>
+                      </span>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={<Button variant="ghost" className={PICKER_TRIGGER} aria-label={`Model: ${modelLabel}`} />}
+                >
+                  <CpuIcon />
+                  <span className="min-w-0 max-w-[16ch] truncate">{modelLabel}</span>
+                  <ChevronDownIcon />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent side="top" align="start" className="w-64">
+                  {models.map((option) => (
+                    <DropdownMenuItem
+                      key={option.value}
+                      className={MENU_ITEM}
+                      onClick={() => {
+                        if (option.value !== currentModel?.value && !changeModel.isPending) {
+                          changeModel.mutate(option.value);
+                        }
+                      }}
+                    >
+                      <CheckIcon className={option.value === currentModel?.value ? '' : 'opacity-0'} />
+                      <span className="flex min-w-0 flex-col">
+                        <span className="truncate">{option.displayName}</span>
+                        {option.description ? (
+                          <span className="truncate text-muted-foreground text-xs">{option.description}</span>
+                        ) : null}
+                      </span>
+                    </DropdownMenuItem>
+                  ))}
+                  {models.length === 0 ? (
+                    <p className="px-2 py-2.5 text-muted-foreground text-sm">
+                      {knownModels.isError
+                        ? modelsError(knownModels.error)
+                        : knownModels.isPending
+                          ? 'Loading models…'
+                          : 'No models reported yet'}
+                    </p>
+                  ) : null}
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
             <div className="flex shrink-0 items-center gap-1">
               {sessionId !== null ? (

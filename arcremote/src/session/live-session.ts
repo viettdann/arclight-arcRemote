@@ -12,7 +12,13 @@ import type {
 } from '@anthropic-ai/claude-agent-sdk';
 import type { PermissionMode, ResolveRequestBody, SessionRunState } from '@arcremote/shared/api';
 import type { PendingRequest, RequestOutcome } from '@arcremote/shared/events';
-import { putThinkingSummary, setWebSessionModel, setWebSessionPermissionMode, type ArcremoteDb } from '../db';
+import {
+  putKnownModels,
+  putThinkingSummary,
+  setWebSessionModel,
+  setWebSessionPermissionMode,
+  type ArcremoteDb,
+} from '../db';
 import type { SessionLog } from './session-log';
 import { ThinkingTracker } from './thinking';
 
@@ -226,6 +232,8 @@ export class LiveSession {
     const answer = await this.query.setPermissionMode(mode);
     const effective = answer?.mode ?? mode;
     setWebSessionPermissionMode(this.db, this.sessionId, effective);
+    // The CLI reports no change it was asked for, and a viewer that reconnects reads the mode from the log.
+    this.appendSynthetic({ type: 'system', subtype: 'status', status: null, permissionMode: effective });
     return effective;
   }
 
@@ -233,6 +241,7 @@ export class LiveSession {
     this.assertLive();
     await this.query.setModel(model);
     setWebSessionModel(this.db, this.sessionId, model);
+    this.appendSynthetic({ type: 'system', subtype: 'status', status: null, model });
     return model;
   }
 
@@ -350,6 +359,7 @@ export class LiveSession {
       if (this.exited) return;
       this.commands = init.commands;
       this.models = init.models;
+      if (init.models.length > 0) putKnownModels(this.db, init.models);
       this.appendCapabilities();
     } catch (err) {
       // A process that fails to start reports through its `result` message; this rejection carries nothing more.

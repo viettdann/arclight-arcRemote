@@ -1,4 +1,5 @@
 import { Database } from 'bun:sqlite';
+import type { ModelInfo } from '@anthropic-ai/claude-agent-sdk';
 import { mkdirSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import type { PermissionMode, Project } from '@arcremote/shared/api';
@@ -45,6 +46,22 @@ export function getOrCreateMachineId(db: ArcremoteDb, configured: string | undef
   const id = configured ?? randomMachineId();
   db.insert(meta).values({ key: 'machine_id', value: id }).run();
   return id;
+}
+
+const KNOWN_MODELS_KEY = 'known_models';
+
+/** The model list the last Claude Code process reported; empty until one has started. */
+export function getKnownModels(db: ArcremoteDb): ModelInfo[] {
+  const row = db.select({ value: meta.value }).from(meta).where(eq(meta.key, KNOWN_MODELS_KEY)).get();
+  return row ? (JSON.parse(row.value) as ModelInfo[]) : [];
+}
+
+export function putKnownModels(db: ArcremoteDb, models: ModelInfo[]): void {
+  const value = JSON.stringify(models);
+  db.insert(meta)
+    .values({ key: KNOWN_MODELS_KEY, value })
+    .onConflictDoUpdate({ target: meta.key, set: { value } })
+    .run();
 }
 
 export function listProjects(db: ArcremoteDb): Project[] {

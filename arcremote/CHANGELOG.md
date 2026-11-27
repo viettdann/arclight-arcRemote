@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.1.0
+
+### Added
+
+- `GET /models` lists the models a session can pick, from the last Claude Code process or a one-off probe, and is kept in the database.
+
+### Changed
+
+- New sessions, and forks of terminal sessions, start in bypass permissions mode.
+
+### Fixed
+
+- A permission mode or model changed on a running session is written to its event log, so a viewer that reconnects shows the new value.
+
 ## 1.0.0
 
 ### Added

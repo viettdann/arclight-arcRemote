@@ -1,6 +1,21 @@
-import { getSessionInfo, getSessionMessages, query, type SessionMessage } from '@anthropic-ai/claude-agent-sdk';
+import { homedir } from 'node:os';
+import {
+  getSessionInfo,
+  getSessionMessages,
+  type ModelInfo,
+  query,
+  type SDKUserMessage,
+  type SessionMessage,
+} from '@anthropic-ai/claude-agent-sdk';
 import type { PermissionMode, SessionRunState } from '@arcremote/shared/api';
-import { getWebSession, insertWebSession, setWebSessionLastWrite, type ArcremoteDb } from '../db';
+import {
+  getKnownModels,
+  getWebSession,
+  insertWebSession,
+  putKnownModels,
+  setWebSessionLastWrite,
+  type ArcremoteDb,
+} from '../db';
 import { loadHistory } from './history';
 import { LiveSession, type QueryFn, SessionError } from './live-session';
 import { SessionLog } from './session-log';
@@ -9,6 +24,7 @@ export { SessionError } from './live-session';
 
 const IDLE_CLOSE_MS = 10 * 60_000;
 const COLD_GRACE_MS = 5_000;
+const MODELS_PROBE_TIMEOUT_MS = 60_000;
 
 export interface SessionManagerOptions {
   db: ArcremoteDb;
@@ -53,6 +69,7 @@ export class SessionManager {
   // Logs of sessions that are not live, kept while someone is subscribed.
   private readonly cold = new Map<string, SessionLog>();
   private readonly loading = new Map<string, Promise<SessionLog>>();
+  private probingModels: Promise<ModelInfo[]> | undefined;
 
   constructor(options: SessionManagerOptions) {
     this.db = options.db;
@@ -64,6 +81,55 @@ export class SessionManager {
     this.query = options.sdk?.query ?? query;
     this.readMessages = options.sdk?.getSessionMessages ?? getSessionMessages;
     this.readInfo = options.sdk?.getSessionInfo ?? getSessionInfo;
+  }
+
+  /** The models a new session can pick; before any process has reported them, one is started just to ask. */
+  async models(): Promise<ModelInfo[]> {
+    const known = getKnownModels(this.db);
+    if (known.length > 0) return known;
+    this.probingModels ??= this.probeModels().finally(() => {
+      this.probingModels = undefined;
+    });
+    return this.probingModels;
+  }
+
+  private async probeModels(): Promise<ModelInfo[]> {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // The input stays open until the answer arrives, since an ended input lets the CLI exit first; no message is sent, so no transcript is written.
+    const probe = this.query({
+      prompt: {
+        [Symbol.asyncIterator]: () => ({
+          next: () => held.then((): IteratorResult<SDKUserMessage> => ({ done: true, value: undefined })),
+        }),
+      },
+      options: {
+        cwd: homedir(),
+        persistSession: false,
+        ...(this.claudeBin ? { pathToClaudeCodeExecutable: this.claudeBin } : {}),
+        env: { ...process.env, CLAUDE_AGENT_SDK_CLIENT_APP: this.clientApp },
+        stderr: (data) => this.logLine(`claude models: ${data.trimEnd()}`),
+      },
+    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // A CLI that stays alive without answering would otherwise hold every later request on this promise.
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error('arcremote-models: Claude Code did not report its models in time')),
+        MODELS_PROBE_TIMEOUT_MS,
+      );
+    });
+    try {
+      const models = await Promise.race([probe.supportedModels(), timeout]);
+      if (models.length > 0) putKnownModels(this.db, models);
+      return models;
+    } finally {
+      clearTimeout(timer);
+      release();
+      probe.close();
+    }
   }
 
   /** The log to stream to a viewer: the live session's, or one built from the stored transcript. */

@@ -12,6 +12,7 @@ import {
   type MachineInfo,
   type MachineStatus,
   type MentionsResponse,
+  type ModelsResponse,
   type OkResponse,
   type PatchSessionRequest,
   type PermissionMode,
@@ -102,6 +103,7 @@ export const qk = {
   keys: ['keys'] as const,
   machines: ['machines'] as const,
   machineStatus: (machineId: string) => ['machine', machineId, 'status'] as const,
+  models: (machineId: string) => ['machine', machineId, 'models'] as const,
   dirs: (machineId: string, path: string | undefined) => ['machine', machineId, 'dirs', path ?? ''] as const,
   projects: (machineId: string) => ['machine', machineId, 'projects'] as const,
   sessions: (machineId: string, projectId: string) => ['machine', machineId, 'project', projectId, 'sessions'] as const,
@@ -131,6 +133,7 @@ export const deleteMachine = (id: string) => api<OkResponse>(ROUTES.machineById(
 const M = ROUTES.machine;
 
 export const getMachineStatus = (m: string) => api<MachineStatus>(machinePath(m, M.status));
+export const listModels = (m: string) => api<ModelsResponse>(machinePath(m, M.models));
 export const listDirs = (m: string, path?: string) => api<DirsResponse>(withQuery(machinePath(m, M.dirs), { path }));
 export const updateMachine = (m: string) => api<UpdateResponse>(machinePath(m, M.update), { method: 'POST' });
 

@@ -17,6 +17,7 @@ export const ROUTES = {
   machine: {
     status: '/status',
     dirs: '/dirs',
+    models: '/models',
     update: '/update',
     projects: '/projects',
     project: (pid: string) => `/projects/${seg(pid)}`,
@@ -98,6 +99,17 @@ export const MachineStatus = z.object({
 });
 export type MachineStatus = z.infer<typeof MachineStatus>;
 
+/** The slice of the SDK's `ModelInfo` the model picker reads; the route returns the whole entries. */
+export const ModelsResponse = z.array(
+  z.looseObject({
+    value: z.string(),
+    displayName: z.string(),
+    description: z.string(),
+    resolvedModel: z.string().optional(),
+  }),
+);
+export type ModelsResponse = z.infer<typeof ModelsResponse>;
+
 export const DirsResponse = z.object({
   path: z.string(),
   parent: z.string().nullable(),
@@ -140,7 +152,7 @@ export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 /** The non-file fields of `POST /sessions` (multipart; files travel in `images`). */
 export const CreateSessionFields = z.object({
   text: z.string(),
-  permissionMode: PermissionModeSchema.default('default'),
+  permissionMode: PermissionModeSchema.default('bypassPermissions'),
   model: z.string().min(1).optional(),
 });
 export type CreateSessionFields = z.infer<typeof CreateSessionFields>;
