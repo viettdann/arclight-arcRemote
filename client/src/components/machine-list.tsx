@@ -2,19 +2,19 @@ import type { MachineInfo } from '@arcremote/shared/api';
 import { MACHINE_NAME_MAX } from '@arcremote/shared/tunnel';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { DownloadIcon, LoaderCircleIcon, PencilIcon, RefreshCwIcon, Trash2Icon } from 'lucide-react';
+import { ArrowRightIcon, DownloadIcon, FolderIcon, LoaderCircleIcon, PencilIcon, Trash2Icon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import {
   ApiError,
   deleteMachine,
   errorMessage,
-  LAST_MACHINE_KEY,
   listMachines,
+  listProjects,
   qk,
   renameMachine,
   updateMachine,
 } from '@/api';
-import { OnlineDot } from '@/components/app-sidebar';
+import { OnlineDot } from '@/components/online-dot';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -27,12 +27,13 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from '@/components/ui/toast';
 import { cn } from '@/lib/utils';
 
 const POLL_MS = 5000;
 const POLL_UPDATING_MS = 2000;
+// A row names the folders worked in last; the rest are one click away on the machine's own page.
+const FOLDER_LINKS = 4;
 // A binary that fails to start is rolled back only after about two minutes of retries, so wait past that.
 const UPDATE_TIMEOUT_MS = 5 * 60 * 1000;
 
@@ -43,7 +44,8 @@ interface PendingUpdate {
   startedAt: number;
 }
 
-export function Machines() {
+/** The registered machines as rows; the caller handles loading, failure and the empty list. */
+export function MachineList() {
   const queryClient = useQueryClient();
   const [updates, setUpdates] = useState<Record<string, PendingUpdate>>({});
   const [updateErrors, setUpdateErrors] = useState<Record<string, string>>({});
@@ -112,60 +114,29 @@ export function Machines() {
 
   const remove = useMutation({
     mutationFn: (machine: MachineInfo) => deleteMachine(machine.id),
-    onSuccess: async (_result, machine) => {
-      try {
-        if (localStorage.getItem(LAST_MACHINE_KEY) === machine.id) localStorage.removeItem(LAST_MACHINE_KEY);
-      } catch {
-        // Without storage there is no remembered machine to forget.
-      }
+    onSuccess: async () => {
       setDeleting(null);
       await queryClient.invalidateQueries({ queryKey: qk.machines });
     },
   });
 
   return (
-    <section className="flex min-w-0 flex-col gap-3">
-      <div className="flex flex-col gap-1">
-        <h2 className="font-medium text-base">Machines</h2>
-        <p className="text-muted-foreground text-sm">Computers running arcremote that you can open folders on.</p>
-      </div>
-
-      {machines.isPending ? (
-        <div className="flex flex-col gap-2" role="status" aria-label="Loading machines">
-          <Skeleton className="h-20 w-full" />
-          <Skeleton className="h-20 w-full" />
-        </div>
-      ) : machines.isError && !machines.data ? (
-        <div className="flex flex-col items-start gap-2">
-          <p role="alert" className="break-words text-destructive text-sm">
-            {errorMessage(machines.error)}
-          </p>
-          <Button variant="outline" className="h-10 md:h-8" onClick={() => machines.refetch()}>
-            <RefreshCwIcon />
-            Try again
-          </Button>
-        </div>
-      ) : (machines.data ?? []).length === 0 ? (
-        <p className="rounded-lg border p-3 text-muted-foreground text-sm">
-          No machines yet. Create a key below and run its install command on the machine you want to use.
-        </p>
-      ) : (
-        <ul className="flex min-w-0 flex-col divide-y rounded-lg border">
-          {(machines.data ?? []).map((machine) => (
-            <MachineRow
-              key={machine.id}
-              machine={machine}
-              updating={machine.id in updates}
-              updateError={updateErrors[machine.id] ?? null}
-              onUpdate={() => startUpdate(machine)}
-              onDelete={() => {
-                remove.reset();
-                setDeleting(machine);
-              }}
-            />
-          ))}
-        </ul>
-      )}
+    <>
+      <ul className="flex min-w-0 flex-col divide-y rounded-lg border">
+        {(machines.data ?? []).map((machine) => (
+          <MachineRow
+            key={machine.id}
+            machine={machine}
+            updating={machine.id in updates}
+            updateError={updateErrors[machine.id] ?? null}
+            onUpdate={() => startUpdate(machine)}
+            onDelete={() => {
+              remove.reset();
+              setDeleting(machine);
+            }}
+          />
+        ))}
+      </ul>
 
       <AlertDialog
         open={deleting !== null}
@@ -202,7 +173,7 @@ export function Machines() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </section>
+    </>
   );
 }
 
@@ -245,77 +216,70 @@ function MachineRow({
     if (commit && next !== '' && next !== machine.name) rename.mutate(next);
   };
 
+  const canOpen = machine.online && !updating;
+  const status = [
+    machine.online ? 'Online' : `Offline${machine.lastSeenAt ? `, last seen ${formatWhen(machine.lastSeenAt)}` : ''}`,
+    machine.version ? `version ${machine.version}` : null,
+    machine.target,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
   return (
     <li className="flex min-w-0 flex-col gap-2 p-3">
-      <div className="flex min-w-0 items-center gap-2">
-        <OnlineDot online={machine.online} />
-        {renaming ? (
-          <Input
-            autoFocus
-            value={draft}
-            maxLength={MACHINE_NAME_MAX}
-            aria-label="Machine name"
-            placeholder={machine.id}
-            className="h-10 md:h-8"
-            onChange={(event) => setDraft(event.target.value)}
-            onBlur={() => endRename(true)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                endRename(true);
-              } else if (event.key === 'Escape') {
-                event.preventDefault();
-                endRename(false);
-              }
-            }}
-          />
-        ) : (
-          <>
-            <div className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate font-medium text-sm">{rename.isPending ? rename.variables : shownName}</span>
-              <span className="truncate font-mono text-muted-foreground text-xs">{machine.id}</span>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="flex min-w-0 flex-1 basis-56 items-center gap-3">
+          <OnlineDot online={machine.online} />
+          {renaming ? (
+            <Input
+              autoFocus
+              value={draft}
+              maxLength={MACHINE_NAME_MAX}
+              aria-label="Machine name"
+              placeholder={machine.id}
+              className="h-10 md:h-8"
+              onChange={(event) => setDraft(event.target.value)}
+              onBlur={() => endRename(true)}
+              onKeyDown={(event) => {
+                // Enter during IME composition confirms a candidate, not the rename.
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  endRename(true);
+                } else if (event.key === 'Escape') {
+                  event.preventDefault();
+                  endRename(false);
+                }
+              }}
+            />
+          ) : (
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="flex min-w-0 items-baseline gap-2">
+                {canOpen ? (
+                  <Link
+                    to="/m/$machineId"
+                    params={{ machineId: machine.id }}
+                    className="-my-1 truncate rounded-sm py-1 font-medium text-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    {rename.isPending ? rename.variables : shownName}
+                  </Link>
+                ) : (
+                  <span className="truncate font-medium text-sm">
+                    {rename.isPending ? rename.variables : shownName}
+                  </span>
+                )}
+                {machine.name === null ? null : (
+                  <span className="hidden shrink-0 font-mono text-muted-foreground text-xs sm:inline">
+                    {machine.id}
+                  </span>
+                )}
+              </span>
+              <span className="wrap-break-word text-muted-foreground text-xs">{status}</span>
             </div>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-10 shrink-0"
-              aria-label={`Rename ${shownName}`}
-              disabled={rename.isPending}
-              onClick={startRename}
-            >
-              <PencilIcon />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-10 shrink-0"
-              aria-label={`Remove ${shownName}`}
-              onClick={onDelete}
-            >
-              <Trash2Icon />
-            </Button>
-          </>
-        )}
-      </div>
+          )}
+        </div>
 
-      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 pl-4">
-        <span className="min-w-0 break-words text-muted-foreground text-xs">
-          {machine.online
-            ? 'Online'
-            : `Offline${machine.lastSeenAt ? `, last seen ${formatWhen(machine.lastSeenAt)}` : ''}`}
-          {machine.version ? ` · version ${machine.version}` : ''}
-          {machine.target ? ` · ${machine.target}` : ''}
-        </span>
-        <span className="flex flex-wrap items-center gap-2">
-          {machine.online && !updating ? (
-            <Link
-              to="/m/$machineId"
-              params={{ machineId: machine.id }}
-              className={cn(buttonVariants({ variant: 'outline' }), 'h-10 md:h-8')}
-            >
-              Open
-            </Link>
-          ) : null}
+        <div className="flex shrink-0 items-center gap-1 max-sm:w-full max-sm:pl-5">
           {updating ? (
             <Button variant="outline" className="h-10 md:h-8" disabled>
               <LoaderCircleIcon className="animate-spin" />
@@ -327,20 +291,86 @@ function MachineRow({
               Update
             </Button>
           ) : null}
-        </span>
+          {canOpen ? (
+            <Link
+              to="/m/$machineId"
+              params={{ machineId: machine.id }}
+              className={cn(buttonVariants({ variant: 'outline' }), 'h-10 md:h-8')}
+            >
+              Open
+              <ArrowRightIcon />
+            </Link>
+          ) : null}
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-10 text-muted-foreground md:size-8"
+            aria-label={`Rename ${shownName}`}
+            title="Rename"
+            disabled={rename.isPending || renaming}
+            onClick={startRename}
+          >
+            <PencilIcon />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-10 text-muted-foreground md:size-8"
+            aria-label={`Remove ${shownName}`}
+            title="Remove"
+            onClick={onDelete}
+          >
+            <Trash2Icon />
+          </Button>
+        </div>
       </div>
 
+      {canOpen ? <MachineFolders machineId={machine.id} /> : null}
+
       {rename.isError ? (
-        <p role="alert" className="break-words pl-4 text-destructive text-sm">
+        <p role="alert" className="break-words pl-5 text-destructive text-sm">
           Could not rename: {errorMessage(rename.error)}
         </p>
       ) : null}
       {updateError !== null ? (
-        <p role="alert" className="break-words pl-4 text-destructive text-sm">
+        <p role="alert" className="break-words pl-5 text-destructive text-sm">
           Update failed: {updateError}
         </p>
       ) : null}
     </li>
+  );
+}
+
+/** Shortcuts into the folders last opened on a machine; silent while loading or when the machine has none. */
+function MachineFolders({ machineId }: { machineId: string }) {
+  const projects = useQuery({ queryKey: qk.projects(machineId), queryFn: () => listProjects(machineId) });
+  const all = projects.data ?? [];
+  if (all.length === 0) return null;
+  const recent = [...all].sort((a, b) => b.lastOpenedAt - a.lastOpenedAt).slice(0, FOLDER_LINKS);
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5 pl-5">
+      {recent.map((project) => (
+        <Link
+          key={project.id}
+          to="/m/$machineId/p/$projectId/new"
+          params={{ machineId, projectId: project.id }}
+          title={project.path}
+          className="flex h-10 min-w-0 max-w-full items-center gap-1.5 rounded-md bg-muted px-2 text-xs outline-none hover:bg-[color-mix(in_oklch,var(--muted),var(--foreground)_6%)] focus-visible:ring-2 focus-visible:ring-ring md:h-7"
+        >
+          <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="truncate">{project.name}</span>
+        </Link>
+      ))}
+      {all.length > recent.length ? (
+        <Link
+          to="/m/$machineId"
+          params={{ machineId }}
+          className="flex h-10 items-center rounded-md px-2 text-muted-foreground text-xs outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring md:h-7"
+        >
+          {all.length - recent.length} more
+        </Link>
+      ) : null}
+    </div>
   );
 }
 

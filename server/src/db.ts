@@ -6,11 +6,12 @@ import { randomId } from '@arcremote/shared/tunnel';
 import { and, desc, eq, isNull } from 'drizzle-orm';
 import { type BunSQLiteDatabase, drizzle } from 'drizzle-orm/bun-sqlite';
 import V1 from '../migrations/0000_init.sql' with { type: 'text' };
+import V2 from '../migrations/0001_add_api_keys_key.sql' with { type: 'text' };
 import * as schema from './schema';
 import { apiKeys, machines } from './schema';
 
 /** Ordered output of `drizzle-kit generate`; `PRAGMA user_version` counts how many have run. Append only. */
-export const MIGRATIONS: readonly string[] = [V1];
+export const MIGRATIONS: readonly string[] = [V1, V2];
 
 export type ServerDb = BunSQLiteDatabase<typeof schema> & { $client: Database };
 
@@ -32,17 +33,16 @@ export function openDb(path: string): ServerDb {
   return drizzle({ client, schema });
 }
 
-/** The only form of a key the database holds. */
+/** What a connecting machine's token is looked up by. */
 export function hashApiKey(key: string): string {
   return new Bun.CryptoHasher('sha256').update(key).digest('hex');
 }
 
-/** The returned `key` exists nowhere else: only its hash is stored. */
 export function createApiKey(db: ServerDb, name: string, now = Date.now()): CreateKeyResponse {
   const id = randomId('key-', 10);
   const key = randomId('arc-rmt-', 24);
   db.insert(apiKeys)
-    .values({ id, name, keyHash: hashApiKey(key), createdAt: now, lastUsedAt: null })
+    .values({ id, name, keyHash: hashApiKey(key), key, createdAt: now, lastUsedAt: null })
     .run();
   return { id, name, key };
 }
@@ -61,7 +61,13 @@ export function findApiKeyByToken(db: ServerDb, token: string, now = Date.now())
 
 export function listApiKeys(db: ServerDb): ApiKeyInfo[] {
   return db
-    .select({ id: apiKeys.id, name: apiKeys.name, createdAt: apiKeys.createdAt, lastUsedAt: apiKeys.lastUsedAt })
+    .select({
+      id: apiKeys.id,
+      name: apiKeys.name,
+      key: apiKeys.key,
+      createdAt: apiKeys.createdAt,
+      lastUsedAt: apiKeys.lastUsedAt,
+    })
     .from(apiKeys)
     .orderBy(desc(apiKeys.createdAt), apiKeys.id)
     .all();

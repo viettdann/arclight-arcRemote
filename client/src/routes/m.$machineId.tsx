@@ -1,8 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { createFileRoute, Link, Outlet } from '@tanstack/react-router';
 import { LoaderCircleIcon, RefreshCwIcon } from 'lucide-react';
-import { type ReactNode, useEffect } from 'react';
-import { errorMessage, LAST_MACHINE_KEY, listMachines, qk } from '@/api';
+import type { ReactNode } from 'react';
+import { errorMessage, listMachines, qk } from '@/api';
 import { AppSidebar } from '@/components/app-sidebar';
 import { PageHeader } from '@/components/page-header';
 import { Button, buttonVariants } from '@/components/ui/button';
@@ -21,20 +21,6 @@ function MachineLayout() {
   const { machineId } = Route.useParams();
   const machines = useQuery({ queryKey: qk.machines, queryFn: listMachines, refetchInterval: MACHINES_POLL_MS });
   const machine = machines.data?.find((entry) => entry.id === machineId);
-  const known = machine !== undefined;
-  const missing = machines.data !== undefined && !known;
-
-  // `/` redirects to this key, so it only ever names a machine the server still lists.
-  useEffect(() => {
-    try {
-      if (known) localStorage.setItem(LAST_MACHINE_KEY, machineId);
-      else if (missing && localStorage.getItem(LAST_MACHINE_KEY) === machineId) {
-        localStorage.removeItem(LAST_MACHINE_KEY);
-      }
-    } catch {
-      // Storage can be unavailable (private mode); the redirect then falls back to Settings.
-    }
-  }, [known, missing, machineId]);
 
   let body: ReactNode;
   if (machine?.online) {
@@ -67,8 +53,8 @@ function MachineLayout() {
           title="Machine not found"
           text={`No machine with the id ${machineId} is registered. It may have been removed, or its key deleted.`}
         >
-          <Link to="/settings" className={cn(buttonVariants({ variant: 'outline' }), 'h-10 md:h-8')}>
-            Open Settings
+          <Link to="/" className={cn(buttonVariants({ variant: 'outline' }), 'h-10 md:h-8')}>
+            All machines
           </Link>
         </Notice>
       </>

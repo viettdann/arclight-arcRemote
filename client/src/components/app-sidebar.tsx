@@ -1,10 +1,18 @@
 import type { MachineInfo, Project, SessionSummary } from '@arcremote/shared/api';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
-import { ChevronRightIcon, ChevronsUpDownIcon, FolderOpenIcon, PlusIcon, SettingsIcon } from 'lucide-react';
+import {
+  ChevronRightIcon,
+  ChevronsUpDownIcon,
+  FolderOpenIcon,
+  MonitorIcon,
+  PlusIcon,
+  SettingsIcon,
+} from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { errorMessage, listMachines, listProjects, listSessions, qk } from '@/api';
 import { FolderPicker } from '@/components/folder-picker';
+import { OnlineDot } from '@/components/online-dot';
 import { SessionActions } from '@/components/session-actions';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -40,16 +48,6 @@ const SESSIONS_POLL_MS = 10_000;
 
 const ROW_LINK_CLASS =
   'flex min-h-10 min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-md px-2 py-1.5 text-sm outline-none ring-sidebar-ring hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 data-[status=active]:bg-sidebar-accent data-[status=active]:font-medium';
-
-export function OnlineDot({ online }: { online: boolean }) {
-  return (
-    <span
-      role="img"
-      aria-label={online ? 'Online' : 'Offline'}
-      className={cn('size-2 shrink-0 rounded-full', online ? 'bg-emerald-500' : 'bg-muted-foreground/40')}
-    />
-  );
-}
 
 /** Without a `machineId` (the Settings page) the sidebar is the machine switcher and the Settings link only. */
 export function AppSidebar({ machineId }: { machineId?: string }) {
@@ -156,7 +154,7 @@ function MachineSwitcher({
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="min-w-56">
             {machines === undefined || machines.length === 0 ? (
-              <p className="px-1.5 py-2 text-muted-foreground text-sm">No machines yet. Add one in Settings.</p>
+              <p className="px-1.5 py-2 text-muted-foreground text-sm">No machines yet.</p>
             ) : (
               machines.map((entry) => (
                 <DropdownMenuItem
@@ -179,10 +177,10 @@ function MachineSwitcher({
               className="min-h-10 md:min-h-8"
               onClick={() => {
                 onNavigate();
-                navigate({ to: '/settings' });
+                navigate({ to: '/' });
               }}
             >
-              <SettingsIcon />
+              <MonitorIcon />
               Manage machines
             </DropdownMenuItem>
           </DropdownMenuContent>

@@ -59,6 +59,8 @@ export type HealthResponse = z.infer<typeof HealthResponse>;
 export const ApiKeyInfo = z.object({
   id: z.string(),
   name: z.string(),
+  /** Null on a key created before keys were stored. */
+  key: z.string().nullable(),
   createdAt: z.number(),
   lastUsedAt: z.number().nullable(),
 });
@@ -67,7 +69,6 @@ export const ListKeysResponse = z.array(ApiKeyInfo);
 
 export const CreateKeyRequest = z.object({ name: z.string().trim().min(1).max(60) });
 export type CreateKeyRequest = z.infer<typeof CreateKeyRequest>;
-/** The only response that carries the plain key. */
 export const CreateKeyResponse = z.object({ id: z.string(), name: z.string(), key: z.string() });
 export type CreateKeyResponse = z.infer<typeof CreateKeyResponse>;
 

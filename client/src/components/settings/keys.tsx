@@ -1,6 +1,6 @@
-import type { ApiKeyInfo, CreateKeyResponse } from '@arcremote/shared/api';
+import type { ApiKeyInfo } from '@arcremote/shared/api';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckIcon, CopyIcon, LoaderCircleIcon, RefreshCwIcon, Trash2Icon } from 'lucide-react';
+import { ChevronRightIcon, LoaderCircleIcon, RefreshCwIcon, Trash2Icon } from 'lucide-react';
 import { useState } from 'react';
 import { createKey, deleteKey, errorMessage, listKeys, qk } from '@/api';
 import {
@@ -13,35 +13,35 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import { KEY_NAME_MAX } from '@/components/connect-machine';
+import { CopyButton, CopyField, installCommand } from '@/components/copy-field';
 import { Button } from '@/components/ui/button';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
-import { toast } from '@/components/ui/toast';
-
-const KEY_NAME_MAX = 60;
 
 export function Keys() {
   const queryClient = useQueryClient();
   const [name, setName] = useState('');
-  // The plain key exists only in this state: the server keeps a hash and never returns it again.
-  const [created, setCreated] = useState<CreateKeyResponse | null>(null);
+  // The key just created opens with its install command, which is the next thing to do with it.
+  const [createdId, setCreatedId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<ApiKeyInfo | null>(null);
 
   const keys = useQuery({ queryKey: qk.keys, queryFn: listKeys });
 
   const create = useMutation({
     mutationFn: (keyName: string) => createKey(keyName),
-    onSuccess: (result) => {
-      setCreated(result);
+    onSuccess: async (result) => {
+      // Before the refetch: the row reads it once, when it mounts.
+      setCreatedId(result.id);
       setName('');
-      return queryClient.invalidateQueries({ queryKey: qk.keys });
+      await queryClient.invalidateQueries({ queryKey: qk.keys });
     },
   });
 
   const remove = useMutation({
     mutationFn: (key: ApiKeyInfo) => deleteKey(key.id),
-    onSuccess: async (_result, key) => {
-      if (created?.id === key.id) setCreated(null);
+    onSuccess: async () => {
       setDeleting(null);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: qk.keys }),
@@ -55,7 +55,7 @@ export function Keys() {
       <div className="flex flex-col gap-1">
         <h2 className="font-medium text-base">API keys</h2>
         <p className="text-muted-foreground text-sm">
-          A machine connects with a key. Create one, then run the install command on the machine.
+          A machine connects with a key. Create one, then run its install command on the machine.
         </p>
       </div>
 
@@ -86,8 +86,6 @@ export function Keys() {
         </p>
       ) : null}
 
-      {created ? <CreatedKey created={created} onDone={() => setCreated(null)} /> : null}
-
       {keys.isPending ? (
         <div className="flex flex-col gap-2" role="status" aria-label="Loading keys">
           <Skeleton className="h-12 w-full" />
@@ -108,27 +106,15 @@ export function Keys() {
       ) : (
         <ul className="flex min-w-0 flex-col divide-y rounded-lg border">
           {keys.data.map((key) => (
-            <li key={key.id} className="flex min-w-0 items-center gap-2 py-2 pr-1 pl-3">
-              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="truncate font-medium text-sm">{key.name}</span>
-                <span className="truncate text-muted-foreground text-xs">
-                  Created {formatDate(key.createdAt)} ·{' '}
-                  {key.lastUsedAt === null ? 'never used' : `last used ${formatDate(key.lastUsedAt)}`}
-                </span>
-              </div>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="size-10 shrink-0"
-                aria-label={`Delete key ${key.name}`}
-                onClick={() => {
-                  remove.reset();
-                  setDeleting(key);
-                }}
-              >
-                <Trash2Icon />
-              </Button>
-            </li>
+            <KeyRow
+              key={key.id}
+              apiKey={key}
+              defaultOpen={key.id === createdId}
+              onDelete={() => {
+                remove.reset();
+                setDeleting(key);
+              }}
+            />
           ))}
         </ul>
       )}
@@ -172,50 +158,52 @@ export function Keys() {
   );
 }
 
-function CreatedKey({ created, onDone }: { created: CreateKeyResponse; onDone: () => void }) {
-  const command = `curl -fsSL ${window.location.origin}/install.sh | ARCREMOTE_SERVER_KEY=${created.key} bash`;
+function KeyRow({ apiKey, defaultOpen, onDelete }: { apiKey: ApiKeyInfo; defaultOpen: boolean; onDelete: () => void }) {
   return (
-    <div className="flex min-w-0 flex-col gap-3 rounded-lg border p-3">
-      <div className="flex flex-col gap-1">
-        <h3 className="font-medium text-sm">Key “{created.name}” created</h3>
-        <p className="text-muted-foreground text-sm">Copy it now. It is shown only this once.</p>
-      </div>
-      <CopyField label="Key" value={created.key} />
-      <CopyField label="Install command (run it on the machine)" value={command} />
-      <Button variant="outline" className="h-10 self-start md:h-8" onClick={onDone}>
-        I have copied it
-      </Button>
-    </div>
-  );
-}
-
-function CopyField({ label, value }: { label: string; value: string }) {
-  const [copied, setCopied] = useState(false);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      toast.add({ type: 'error', title: 'Could not copy', description: 'Select the text and copy it by hand.' });
-    }
-  };
-  return (
-    <div className="flex min-w-0 flex-col gap-1">
-      <span className="text-muted-foreground text-xs">{label}</span>
-      <div className="flex min-w-0 items-start gap-1 rounded-md bg-muted p-1 pl-2.5">
-        <code className="min-w-0 flex-1 select-all break-all py-2 font-mono text-xs">{value}</code>
+    <li className="flex min-w-0 flex-col gap-2 p-3">
+      <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="truncate font-medium text-sm">{apiKey.name}</span>
+          <span className="truncate text-muted-foreground text-xs">
+            Created {formatDate(apiKey.createdAt)} ·{' '}
+            {apiKey.lastUsedAt === null ? 'never used' : `last used ${formatDate(apiKey.lastUsedAt)}`}
+          </span>
+        </div>
         <Button
           variant="ghost"
           size="icon"
-          className="size-10 shrink-0"
-          aria-label={copied ? 'Copied' : `Copy ${label.toLowerCase()}`}
-          onClick={copy}
+          className="size-10 shrink-0 text-muted-foreground md:size-8"
+          aria-label={`Delete key ${apiKey.name}`}
+          title="Delete key"
+          onClick={onDelete}
         >
-          {copied ? <CheckIcon /> : <CopyIcon />}
+          <Trash2Icon />
         </Button>
       </div>
-    </div>
+
+      {apiKey.key === null ? (
+        <p className="text-muted-foreground text-sm">
+          This key was created before arcRemote kept keys, so its value can't be shown. Machines using it stay
+          connected; create a new key to connect another one.
+        </p>
+      ) : (
+        <>
+          <div className="flex min-w-0 items-center gap-1">
+            <code className="wrap-anywhere min-w-0 flex-1 select-all font-mono text-xs">{apiKey.key}</code>
+            <CopyButton value={apiKey.key} what="key" />
+          </div>
+          <Collapsible defaultOpen={defaultOpen} className="flex min-w-0 flex-col gap-2">
+            <CollapsibleTrigger className="group flex min-h-10 w-fit items-center gap-1 rounded-md text-muted-foreground text-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring md:min-h-6">
+              <ChevronRightIcon className="size-4 transition-transform group-data-panel-open:rotate-90" />
+              Install command
+            </CollapsibleTrigger>
+            <CollapsibleContent>
+              <CopyField value={installCommand(apiKey.key)} what="install command" />
+            </CollapsibleContent>
+          </Collapsible>
+        </>
+      )}
+    </li>
   );
 }
 

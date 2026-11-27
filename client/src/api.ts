@@ -39,9 +39,6 @@ export class ApiError extends Error {
   }
 }
 
-/** Where the browser remembers the machine last opened, which is where `/` redirects to. */
-export const LAST_MACHINE_KEY = 'arcremote.lastMachine';
-
 /** The message to show for anything a query or mutation threw. */
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Something went wrong.';

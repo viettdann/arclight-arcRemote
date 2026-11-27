@@ -4,6 +4,8 @@ export const apiKeys = sqliteTable('api_keys', {
   id: text('id').primaryKey(),
   name: text('name').notNull(),
   keyHash: text('key_hash').notNull().unique(),
+  // Null on keys created before keys were stored; those can be used and deleted but not shown.
+  key: text('key'),
   createdAt: integer('created_at').notNull(),
   lastUsedAt: integer('last_used_at'),
 });
