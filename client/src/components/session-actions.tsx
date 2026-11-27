@@ -31,6 +31,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui/toast';
+import { cn } from '@/lib/utils';
 
 const ITEM_CLASS = 'min-h-10 md:min-h-8';
 
@@ -43,12 +44,14 @@ export function SessionActions({
   session,
   onDeleted,
   onForked,
+  triggerClassName,
 }: {
   machineId: string;
   projectId: string;
   session: SessionSummary;
   onDeleted?: () => void;
   onForked?: (sessionId: string) => void;
+  triggerClassName?: string;
 }) {
   const queryClient = useQueryClient();
   const sessionId = session.sessionId;
@@ -166,7 +169,7 @@ export function SessionActions({
             <Button
               variant="ghost"
               size="icon"
-              className="size-10 shrink-0 md:size-8"
+              className={cn('size-10 shrink-0 md:size-8', triggerClassName)}
               aria-label="Session actions"
               disabled={busy}
             />

@@ -1,20 +1,12 @@
 import type { MachineInfo, Project, SessionSummary } from '@arcremote/shared/api';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
-import {
-  ChevronRightIcon,
-  ChevronsUpDownIcon,
-  FolderOpenIcon,
-  MonitorIcon,
-  PlusIcon,
-  SettingsIcon,
-} from 'lucide-react';
+import { ChevronsUpDownIcon, FolderIcon, FolderOpenIcon, MonitorIcon, PlusIcon, SettingsIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { errorMessage, listMachines, listProjects, listSessions, qk } from '@/api';
 import { FolderPicker } from '@/components/folder-picker';
 import { OnlineDot } from '@/components/online-dot';
 import { SessionActions } from '@/components/session-actions';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import {
@@ -46,8 +38,16 @@ import { cn } from '@/lib/utils';
 // Session state (running, needs input) changes without any action in this tab, so open projects re-list on a timer.
 const SESSIONS_POLL_MS = 10_000;
 
+// Hover is on the row, not the link, so the row stays lit while the pointer is on its actions button.
 const ROW_LINK_CLASS =
-  'flex min-h-10 min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-md px-2 py-1.5 text-sm outline-none ring-sidebar-ring hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 data-[status=active]:bg-sidebar-accent data-[status=active]:font-medium';
+  'flex min-w-0 flex-1 rounded-md text-sm outline-none ring-sidebar-ring focus-visible:ring-2 group-hover/menu-sub-item:bg-sidebar-accent group-hover/menu-sub-item:text-sidebar-accent-foreground data-[status=active]:bg-sidebar-accent data-[status=active]:font-medium data-[status=active]:text-sidebar-accent-foreground';
+
+// A touch screen has no hover, so the actions button and the room it needs are always there.
+const ROW_ACTIONS_ROOM_CLASS =
+  'pr-11 md:pr-9 [@media(hover:hover)]:pr-2 group-hover/menu-sub-item:pr-11 group-focus-within/menu-sub-item:pr-11 group-has-data-popup-open/menu-sub-item:pr-11 md:group-hover/menu-sub-item:pr-9 md:group-focus-within/menu-sub-item:pr-9 md:group-has-data-popup-open/menu-sub-item:pr-9';
+
+const ROW_ACTIONS_CLASS =
+  'absolute top-1/2 right-0.5 -translate-y-1/2 text-muted-foreground group-hover/menu-sub-item:opacity-100 group-focus-within/menu-sub-item:opacity-100 data-popup-open:opacity-100 [@media(hover:hover)]:opacity-0';
 
 /** Without a `machineId` (the Settings page) the sidebar is the machine switcher and the Settings link only. */
 export function AppSidebar({ machineId }: { machineId?: string }) {
@@ -58,7 +58,7 @@ export function AppSidebar({ machineId }: { machineId?: string }) {
 
   return (
     <Sidebar>
-      <SidebarHeader>
+      <SidebarHeader className="min-h-14 justify-center border-b py-0 pt-[env(safe-area-inset-top)]">
         <MachineSwitcher
           machineId={machineId}
           machines={machines.data}
@@ -81,7 +81,7 @@ export function AppSidebar({ machineId }: { machineId?: string }) {
         ) : null}
       </SidebarContent>
 
-      <SidebarFooter>
+      <SidebarFooter className="border-t">
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton
@@ -116,7 +116,7 @@ function MachineSwitcher({
   const navigate = useNavigate();
   const current = machines?.find((entry) => entry.id === machineId);
 
-  if (loading) return <SidebarMenuSkeleton className="h-12" showIcon />;
+  if (loading) return <SidebarMenuSkeleton className="h-10" showIcon />;
   if (error !== null) {
     return (
       <div className="flex flex-col items-start gap-2 p-2">
@@ -142,13 +142,11 @@ function MachineSwitcher({
     <SidebarMenu>
       <SidebarMenuItem>
         <DropdownMenu>
-          <DropdownMenuTrigger render={<SidebarMenuButton size="lg" aria-label={switcherLabel} />}>
+          <DropdownMenuTrigger render={<SidebarMenuButton className="h-10" aria-label={switcherLabel} />}>
             {current ? <OnlineDot online={current.online} /> : null}
-            <span className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate font-medium">{label}</span>
-              <span className="truncate text-muted-foreground text-xs">
-                {current ? (current.online ? 'Online' : 'Offline') : 'Machine'}
-              </span>
+            <span className="min-w-0 truncate font-medium">{label}</span>
+            <span className="shrink-0 text-muted-foreground text-xs">
+              {current ? (current.online ? 'Online' : 'Offline') : 'Machine'}
             </span>
             <ChevronsUpDownIcon className="ml-auto text-muted-foreground" />
           </DropdownMenuTrigger>
@@ -231,7 +229,7 @@ function ProjectTree({ machineId, onNavigate }: { machineId: string; onNavigate:
             </Button>
           </div>
         ) : (
-          <SidebarMenu className="gap-0.5">
+          <SidebarMenu className="gap-1">
             {projects.data.map((project) => (
               <ProjectRow key={project.id} machineId={machineId} project={project} onNavigate={onNavigate} />
             ))}
@@ -273,13 +271,20 @@ function ProjectRow({
 
   return (
     <Collapsible open={open} onOpenChange={setOpen} render={<SidebarMenuItem />}>
-      <CollapsibleTrigger
-        render={<SidebarMenuButton className="h-10 md:h-8" title={project.path} />}
-        aria-label={`${project.name}, ${open ? 'collapse' : 'expand'}`}
-      >
-        <ChevronRightIcon className={cn('transition-transform', open && 'rotate-90')} />
-        <span className={cn(active && 'font-medium')}>{project.name}</span>
-      </CollapsibleTrigger>
+      {/* Above the rename editor (z-20) of a row scrolling under it. */}
+      <div className="sticky top-0 z-30 bg-sidebar">
+        <CollapsibleTrigger
+          render={<SidebarMenuButton className="h-10 md:h-8" title={project.path} />}
+          aria-label={`${project.name}, ${open ? 'collapse' : 'expand'}`}
+        >
+          {open ? (
+            <FolderOpenIcon className="text-muted-foreground" />
+          ) : (
+            <FolderIcon className="text-muted-foreground" />
+          )}
+          <span className="min-w-0 flex-1 truncate font-medium">{project.name}</span>
+        </CollapsibleTrigger>
+      </div>
       <CollapsibleContent>
         {open ? (
           <SessionList
@@ -325,12 +330,15 @@ function SessionList({
     .sort((a, b) => b.lastModified - a.lastModified);
 
   return (
-    <SidebarMenuSub className="mx-2 gap-0.5 px-1.5">
-      <SidebarMenuSubItem>
+    <SidebarMenuSub className="mx-0 translate-x-0 gap-0.5 border-l-0 px-0 pt-1 pb-3">
+      <SidebarMenuSubItem className="flex">
         <Link
           to="/m/$machineId/p/$projectId/new"
           params={{ machineId, projectId }}
-          className={cn(ROW_LINK_CLASS, 'flex-row items-center justify-start gap-2')}
+          className={cn(
+            ROW_LINK_CLASS,
+            'mb-1 h-10 items-center gap-2 border border-sidebar-border px-2 data-[status=active]:font-normal md:h-8',
+          )}
           onClick={onNavigate}
         >
           <PlusIcon className="size-4 shrink-0" />
@@ -356,7 +364,7 @@ function SessionList({
       ) : (
         <>
           {visible.length === 0 ? (
-            <li className="px-2 py-2 text-muted-foreground text-xs">
+            <li className="p-2 text-muted-foreground text-xs">
               {all.length === 0 ? 'No sessions yet' : 'Every session here is archived'}
             </li>
           ) : null}
@@ -365,26 +373,24 @@ function SessionList({
               <Link
                 to="/m/$machineId/p/$projectId/s/$sessionId"
                 params={{ machineId, projectId, sessionId: session.sessionId }}
-                className={ROW_LINK_CLASS}
+                className={cn(ROW_LINK_CLASS, ROW_ACTIONS_ROOM_CLASS, 'flex-col justify-center py-1.5 pl-2')}
                 onClick={onNavigate}
               >
-                <span className="truncate">{sessionTitle(session)}</span>
-                <span className="flex min-w-0 items-center gap-1">
-                  <Badge variant="outline" className="h-4.5 px-1.5 text-[0.6875rem] leading-none">
+                <span className={cn('truncate', session.archived && 'text-muted-foreground')}>
+                  {sessionTitle(session)}
+                </span>
+                <span className="flex min-w-0 items-center font-normal text-muted-foreground text-xs">
+                  <SessionState state={session.state} />
+                  <span className="truncate">
+                    {session.state === 'running' || session.state === 'requires_action' ? '\u00a0· ' : ''}
                     {session.kind === 'web' ? 'Web' : 'Local'}
-                  </Badge>
-                  <StateBadge state={session.state} />
-                  {session.archived ? (
-                    <Badge variant="secondary" className="h-4.5 px-1.5 text-[0.6875rem] leading-none">
-                      Archived
-                    </Badge>
-                  ) : null}
-                  <span className="truncate font-normal text-muted-foreground text-xs">
-                    {formatWhen(session.lastModified)}
+                    {session.archived ? ' · Archived' : ''}
+                    {` · ${formatWhen(session.lastModified)}`}
                   </span>
                 </span>
               </Link>
               <SessionActions
+                triggerClassName={ROW_ACTIONS_CLASS}
                 machineId={machineId}
                 projectId={projectId}
                 session={session}
@@ -420,16 +426,22 @@ function SessionList({
   );
 }
 
-function StateBadge({ state }: { state: SessionSummary['state'] }) {
+function SessionState({ state }: { state: SessionSummary['state'] }) {
   if (state === 'running') {
     return (
-      <Badge variant="secondary" className="h-4.5 px-1.5 text-[0.6875rem] leading-none">
+      <span className="flex shrink-0 items-center gap-1.5 text-foreground">
+        <span className="size-1.5 animate-pulse rounded-full bg-foreground/60" />
         Running
-      </Badge>
+      </span>
     );
   }
   if (state === 'requires_action') {
-    return <Badge className="h-4.5 px-1.5 text-[0.6875rem] leading-none">Needs input</Badge>;
+    return (
+      <span className="flex shrink-0 items-center gap-1.5 font-medium text-foreground">
+        <span className="size-1.5 rounded-full bg-primary" />
+        Needs input
+      </span>
+    );
   }
   return null;
 }

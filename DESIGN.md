@@ -21,11 +21,13 @@
 - Status: `success` is for a machine being online, `destructive` for errors and deletion. Nothing else is colored.
 - Type: Geist Variable at 14px base, weights 400, 500 and 600. Monospace only for keys, ids, paths, commands and output.
 - Radius: `--radius` 10px scale; rows and panels `rounded-lg`, chips and inline controls `rounded-md`.
-- Depth: hairlines and surface value (`border`, `muted`). Shadows only on floating layers (menus, dialogs, toasts).
+- Depth: hairlines and surface value (`border`, `muted`). Shadows only on floating layers (menus, dialogs, toasts). The sidebar shares the page surface and a hairline separates it; grey fills mark hover and selection, never a region's background.
 - Motion: 100 to 200ms, no spring. Collapsibles animate height.
 - Icons: lucide, 16px, default stroke.
 - **Secrets stay visible.** A key or command the user has to carry elsewhere is shown in full with a copy button, never masked or shown once.
 - **Work folds, answers stay.** In a session, thinking and tool calls collapse into one summary line per run; user messages and Claude's text are always open.
+- **The sidebar is one level.** A folder is a sticky section header and its sessions are flush rows under it: a title over one muted line of metadata, with no pills, indent or guide lines. A dot marks only a running session or one that needs input. Row actions show on hover, and always on touch.
+- **Bars line up.** The sidebar's header bar has the page header's height and hairline.
 - **One primary per view.** Rows use outline and ghost buttons; only the view's main action is filled.
 
 ## Behavior conventions
