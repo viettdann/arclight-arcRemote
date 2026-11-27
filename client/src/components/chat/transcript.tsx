@@ -13,6 +13,8 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import type { StreamConnection } from '@/session/use-session-stream';
 import {
+  type ActivityEntry,
+  ActivityGroup,
   CompactionBlock,
   ErrorBlock,
   isSubagentTool,
@@ -68,17 +70,28 @@ function indexDrafts(drafts: Record<string, Draft>): Map<string, KeyedDraft[]> {
   return byScope;
 }
 
-interface ItemBlockProps {
-  item: TranscriptItem;
+interface EntryBlockProps {
+  /** Exactly one of `item` and `draft` is set. */
+  item?: TranscriptItem;
+  draft?: Draft;
   result?: ToolResult;
   running: boolean;
   /** The rendered blocks of the subagent this tool call started. */
   nested?: ReactNode;
 }
 
+// One component for a streaming block and the item that replaces it, so a tool row the user opened stays open across the swap.
 // The reducer keeps an item's object identity across updates, so an unchanged block skips rendering entirely.
-const ItemBlock = memo(function ItemBlock({ item, result, running, nested }: ItemBlockProps) {
-  switch (item.kind) {
+const EntryBlock = memo(function EntryBlock({ item, draft, result, running, nested }: EntryBlockProps) {
+  if (draft) {
+    if (draft.type === 'text') return <TextBlock text={draft.text} streaming />;
+    if (draft.type === 'thinking') return <ThinkingBlock text={draft.text} streaming />;
+    const name = draft.name ?? 'tool';
+    const input = parseDraftInput(draft.inputJson);
+    if (isSubagentTool(name)) return <SubagentBlock name={name} input={input} running />;
+    return <ToolBlock name={name} input={input} running />;
+  }
+  switch (item?.kind) {
     case 'user':
       return <UserBlock text={item.text} images={item.images} nested={item.parentToolUseId !== null} />;
     case 'text':
@@ -98,31 +111,52 @@ const ItemBlock = memo(function ItemBlock({ item, result, running, nested }: Ite
       return <ErrorBlock text={item.text} />;
     case 'compaction':
       return <CompactionBlock trigger={item.trigger} preTokens={item.preTokens} />;
+    default:
+      return null;
   }
 });
 
-const DraftBlock = memo(function DraftBlock({ draft }: { draft: Draft }) {
-  if (draft.type === 'text') return <TextBlock text={draft.text} streaming />;
-  if (draft.type === 'thinking') return <ThinkingBlock text={draft.text} streaming />;
-  const name = draft.name ?? 'tool';
-  const input = parseDraftInput(draft.inputJson);
-  if (isSubagentTool(name)) return <SubagentBlock name={name} input={input} running />;
-  return <ToolBlock name={name} input={input} running />;
-});
+type Entry = { key: string; item: TranscriptItem } | { key: string; draft: Draft };
 
-const ItemRow = memo(function ItemRow(props: ItemBlockProps) {
+// A tool call keeps one key from its streaming draft to its item; other blocks have nothing shared to key on.
+function itemEntry(item: TranscriptItem): Entry {
+  return { key: item.kind === 'tool' ? `tool:${item.toolUseId}` : item.id, item };
+}
+
+function draftEntry(key: string, draft: Draft): Entry {
+  return { key: draft.type === 'tool' && draft.toolUseId !== undefined ? `tool:${draft.toolUseId}` : key, draft };
+}
+
+// Thinking and tool calls are the work between two things worth reading, so a run of them folds into one line.
+function isActivity(entry: Entry): boolean {
+  if ('item' in entry) return entry.item.kind === 'thinking' || entry.item.kind === 'tool';
+  return entry.draft.type !== 'text';
+}
+
+/** Splits a scope into rows: each run of consecutive activity entries is one row, everything else its own. */
+function groupEntries(entries: Entry[]): Entry[][] {
+  const rows: Entry[][] = [];
+  let run: Entry[] = [];
+  const flush = () => {
+    if (run.length > 0) rows.push(run);
+    run = [];
+  };
+  for (const entry of entries) {
+    if (isActivity(entry)) run.push(entry);
+    else {
+      flush();
+      rows.push([entry]);
+    }
+  }
+  flush();
+  return rows;
+}
+
+const EntryRow = memo(function EntryRow({ id, ...props }: EntryBlockProps & { id: string }) {
   return (
     // No scroll anchors: a replay adds many user messages at once, and anchoring to one of them would strand the view mid-history.
-    <MessageScrollerItem messageId={props.item.id}>
-      <ItemBlock {...props} />
-    </MessageScrollerItem>
-  );
-});
-
-const DraftRow = memo(function DraftRow({ id, draft }: { id: string; draft: Draft }) {
-  return (
     <MessageScrollerItem messageId={id}>
-      <DraftBlock draft={draft} />
+      <EntryBlock {...props} />
     </MessageScrollerItem>
   );
 });
@@ -196,32 +230,67 @@ export function Transcript({ state, connection, loaded, commands = false }: Tran
   const live = state.state === 'running' || state.state === 'requires_action';
   const hasDrafts = draftIndex.size > 0;
 
-  const renderNested = (scope: string): ReactNode => {
-    const scopeItems = index.items.get(scope);
-    const scopeDrafts = draftIndex.get(scope);
-    if (!scopeItems && !scopeDrafts) return undefined;
-    return (
-      <>
-        {scopeItems?.filter(visible).map((item) => (
-          <ItemBlock key={item.id} {...blockProps(item)} />
-        ))}
-        {scopeDrafts?.map(({ key, draft }) => (
-          <DraftBlock key={key} draft={draft} />
-        ))}
-      </>
-    );
-  };
-
-  const blockProps = (item: TranscriptItem): ItemBlockProps => {
+  const blockProps = (item: TranscriptItem): EntryBlockProps => {
     if (item.kind !== 'tool') return { item, running: false };
     const result = toolResults[item.toolUseId];
     // Only an unanswered call of a turn in flight is running; one left unanswered by an interrupted turn is not.
-    return { item, result, running: result === undefined && live, nested: renderNested(item.toolUseId) };
+    const running = result === undefined && live;
+    return { item, result, running, nested: renderScope(item.toolUseId, running, false) };
   };
 
-  const main = index.items.get(MAIN) ?? [];
-  const mainDrafts = draftIndex.get(MAIN) ?? [];
-  const empty = main.length === 0 && !hasDrafts;
+  const activityEntry = (entry: Entry): ActivityEntry => {
+    if ('draft' in entry) {
+      if (entry.draft.type !== 'tool') return { name: 'thinking', input: undefined, failed: false };
+      return { name: entry.draft.name ?? 'tool', input: parseDraftInput(entry.draft.inputJson), failed: false };
+    }
+    if (entry.item.kind !== 'tool') return { name: 'thinking', input: undefined, failed: false };
+    const failed = toolResults[entry.item.toolUseId]?.isError === true;
+    return { name: entry.item.name, input: entry.item.input, failed };
+  };
+
+  /** The rows of one scope, or undefined when the scope holds nothing; `scopeLive` says whether more can still arrive in it. */
+  const renderScope = (scope: string, scopeLive: boolean, scrollerRows: boolean): ReactNode[] | undefined => {
+    const scopeItems = index.items.get(scope);
+    const scopeDrafts = draftIndex.get(scope);
+    if (!scopeItems && !scopeDrafts) return undefined;
+    const rows = groupEntries([
+      ...(scopeItems ?? []).filter(visible).map(itemEntry),
+      ...(scopeDrafts ?? []).map(({ key, draft }) => draftEntry(key, draft)),
+    ]);
+    const entryProps = (entry: Entry): EntryBlockProps =>
+      'item' in entry ? blockProps(entry.item) : { draft: entry.draft, running: true };
+    return rows.map((row, position) => {
+      const [first] = row;
+      if (first === undefined) return null;
+      if (!isActivity(first)) {
+        return scrollerRows ? (
+          <EntryRow key={first.key} id={first.key} {...entryProps(first)} />
+        ) : (
+          <EntryBlock key={first.key} {...entryProps(first)} />
+        );
+      }
+      // A run of one goes through the group too, and the group is keyed by its first entry: rows the user opened stay open as later calls join.
+      const group = (
+        <ActivityGroup
+          key={first.key}
+          entries={row.map(activityEntry)}
+          active={scopeLive && position === rows.length - 1}
+        >
+          {row.map((entry) => (
+            <EntryBlock key={entry.key} {...entryProps(entry)} />
+          ))}
+        </ActivityGroup>
+      );
+      if (!scrollerRows) return group;
+      return (
+        <MessageScrollerItem key={first.key} messageId={first.key}>
+          {group}
+        </MessageScrollerItem>
+      );
+    });
+  };
+
+  const empty = (index.items.get(MAIN) ?? []).length === 0 && !hasDrafts;
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -238,12 +307,7 @@ export function Transcript({ state, connection, loaded, commands = false }: Tran
           <MessageScroller className="min-h-0 flex-1">
             <MessageScrollerViewport>
               <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-3 px-3 py-4">
-                {main.filter(visible).map((item) => (
-                  <ItemRow key={item.id} {...blockProps(item)} />
-                ))}
-                {mainDrafts.map(({ key, draft }) => (
-                  <DraftRow key={key} id={key} draft={draft} />
-                ))}
+                {renderScope(MAIN, live, true)}
               </MessageScrollerContent>
             </MessageScrollerViewport>
             <MessageScrollerButton className="size-10" />

@@ -3,12 +3,12 @@ import {
   ArchiveIcon,
   BotIcon,
   BrainIcon,
-  Loader2Icon,
+  ListTreeIcon,
   TerminalIcon,
   TriangleAlertIcon,
   WrenchIcon,
 } from 'lucide-react';
-import { memo, type ReactNode } from 'react';
+import { memo, type ReactNode, useState } from 'react';
 import { type Components, Streamdown } from 'streamdown';
 import { Bubble, BubbleContent } from '@/components/ui/bubble';
 import {
@@ -27,6 +27,7 @@ import {
   TraceCollapsible,
   TraceCollapsibleContent,
   TraceCollapsibleTrigger,
+  TraceDescription,
   TraceIcon,
   TraceLine,
   TraceTitle,
@@ -35,13 +36,17 @@ import { useHighlightedCode } from '@/hooks/use-highlighted-code';
 
 // Past this size a tool output is cut for display: one huge output must not make the whole transcript slow.
 const OUTPUT_CHAR_LIMIT = 20_000;
+// An opened output starts this tall; the rest is one click away instead of a scroll area inside the scrolling chat.
+const OUTPUT_LINE_LIMIT = 16;
 
 const SUBAGENT_TOOLS = new Set(['Agent', 'Task']);
 
 // The copy button is 24 px; the pseudo-element widens its hit area to 40 px.
 const COPY_HIT_AREA = "relative after:absolute after:-inset-2 after:content-['']";
 
-const TRIGGER_CLASS = 'pointer-coarse:min-h-10';
+const TRIGGER_CLASS = 'min-h-6 pointer-coarse:min-h-10';
+
+const PLURAL = new Intl.PluralRules('en');
 
 type Loose = Record<string, unknown>;
 
@@ -65,7 +70,7 @@ export const MARKDOWN_COMPONENTS: Components = {
       return <img src={url} alt={alt ?? ''} className="max-h-64 max-w-full rounded-lg border object-contain" />;
     }
     return (
-      <a href={url} target="_blank" rel="noreferrer noopener" className="break-all underline">
+      <a href={url} target="_blank" rel="noreferrer noopener" className="wrap-anywhere underline">
         {alt || url}
       </a>
     );
@@ -107,6 +112,13 @@ function resultParts(content: unknown): { text: string; images: string[] } {
 function clip(text: string): { shown: string; hidden: number } {
   if (text.length <= OUTPUT_CHAR_LIMIT) return { shown: text, hidden: 0 };
   return { shown: text.slice(0, OUTPUT_CHAR_LIMIT), hidden: text.length - OUTPUT_CHAR_LIMIT };
+}
+
+/** Open while `active`, shut once it ends; a click overrides that until `active` changes again. */
+function useFollowOpen(active: boolean): [boolean, (open: boolean) => void] {
+  const [override, setOverride] = useState<{ active: boolean; open: boolean } | null>(null);
+  const open = override !== null && override.active === active ? override.open : active;
+  return [open, (next) => setOverride({ active, open: next })];
 }
 
 /** A streaming tool call carries its input as partial JSON text; it parses only once complete. */
@@ -157,9 +169,36 @@ function OutputImages({ images }: { images: string[] }) {
   );
 }
 
+/** Output text cut to `OUTPUT_LINE_LIMIT` lines until asked for, and to `OUTPUT_CHAR_LIMIT` characters always. */
+function OutputText({ text, className }: { text: string; className?: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const { shown, hidden } = clip(text);
+  // A trailing newline is not a line of output to offer.
+  const lines = shown.replace(/\n+$/, '').split('\n');
+  const extra = lines.length - OUTPUT_LINE_LIMIT;
+  return (
+    <>
+      <CodeBlockContent className={className}>
+        {extra > 0 && !expanded ? lines.slice(0, OUTPUT_LINE_LIMIT).join('\n') : lines.join('\n')}
+      </CodeBlockContent>
+      {extra > 0 ? (
+        <button
+          type="button"
+          className="mx-2.5 mb-2 w-fit rounded-sm text-muted-foreground text-xs underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-10"
+          onClick={() => setExpanded((value) => !value)}
+        >
+          {expanded
+            ? 'Show fewer lines'
+            : `Show ${extra.toLocaleString()} more ${PLURAL.select(extra) === 'one' ? 'line' : 'lines'}`}
+        </button>
+      ) : null}
+      {hidden > 0 && (expanded || extra <= 0) ? <ClippedNote hidden={hidden} /> : null}
+    </>
+  );
+}
+
 function OutputBlock({ result, title }: { result: ToolResult; title: string }) {
   const { text, images } = resultParts(result.content);
-  const { shown, hidden } = clip(text);
   return (
     <>
       {text !== '' ? (
@@ -170,8 +209,7 @@ function OutputBlock({ result, title }: { result: ToolResult; title: string }) {
               <CodeBlockCopyButton value={text} className={COPY_HIT_AREA} />
             </CodeBlockActions>
           </CodeBlockHeader>
-          <CodeBlockContent className="max-h-64">{shown}</CodeBlockContent>
-          {hidden > 0 ? <ClippedNote hidden={hidden} /> : null}
+          <OutputText text={text} />
         </CodeBlock>
       ) : null}
       <OutputImages images={images} />
@@ -185,10 +223,6 @@ function ClippedNote({ hidden }: { hidden: number }) {
       {hidden.toLocaleString()} more characters not shown. Copy to get the full output.
     </div>
   );
-}
-
-function RunningIcon() {
-  return <Loader2Icon className="size-3.5 shrink-0 animate-spin text-muted-foreground" aria-label="Running" />;
 }
 
 export const UserBlock = memo(function UserBlock({
@@ -320,18 +354,12 @@ function ToolDetails({ input, result, running }: Omit<ToolProps, 'name'>) {
 
 function TerminalBlock({ input, result, running }: Omit<ToolProps, 'name'>) {
   const command = isObject(input) ? (str(input.command) ?? '') : typeof input === 'string' ? input : '';
-  const description = isObject(input) ? str(input.description) : undefined;
   const output = result ? resultParts(result.content) : null;
-  const clipped = output ? clip(output.text) : null;
   return (
-    <div className="flex min-w-0 flex-col gap-2">
+    <div className="flex min-w-0 flex-col gap-2 text-foreground">
       <CodeBlock size="sm" variant={result?.isError ? 'destructive' : 'default'}>
         <CodeBlockHeader>
-          <CodeBlockTitle>
-            <TerminalIcon />
-            {description ?? 'Terminal'}
-          </CodeBlockTitle>
-          {running ? <RunningIcon /> : null}
+          <CodeBlockTitle>Command</CodeBlockTitle>
           <CodeBlockActions>
             <CodeBlockCopyButton value={command} aria-label="Copy command" className={COPY_HIT_AREA} />
           </CodeBlockActions>
@@ -339,7 +367,7 @@ function TerminalBlock({ input, result, running }: Omit<ToolProps, 'name'>) {
         <CodeBlockContent wrap className="max-h-40">
           <HighlightedLines value={command} language="bash" />
         </CodeBlockContent>
-        {output && clipped && clipped.shown !== '' ? (
+        {output && output.text !== '' ? (
           <>
             <CodeBlockHeader className="border-t">
               <CodeBlockTitle>{result?.isError ? 'Error' : 'Output'}</CodeBlockTitle>
@@ -347,27 +375,31 @@ function TerminalBlock({ input, result, running }: Omit<ToolProps, 'name'>) {
                 <CodeBlockCopyButton value={output.text} aria-label="Copy output" className={COPY_HIT_AREA} />
               </CodeBlockActions>
             </CodeBlockHeader>
-            <CodeBlockContent className="max-h-64 text-muted-foreground">{clipped.shown}</CodeBlockContent>
+            <OutputText text={output.text} className="text-muted-foreground" />
           </>
         ) : null}
-        {clipped && clipped.hidden > 0 ? <ClippedNote hidden={clipped.hidden} /> : null}
       </CodeBlock>
       {output ? <OutputImages images={output.images} /> : null}
+      {output && output.text === '' && output.images.length === 0 ? (
+        <p className="text-muted-foreground text-xs">The command printed nothing.</p>
+      ) : null}
+      {!result ? (
+        <p className="text-muted-foreground text-xs">{running ? 'Running…' : 'No output was recorded.'}</p>
+      ) : null}
     </div>
   );
 }
 
 export const ToolBlock = memo(function ToolBlock({ name, input, result, running }: ToolProps) {
-  if (name === 'Bash') return <TerminalBlock input={input} result={result} running={running} />;
-  const summary = inputSummary(input);
+  const terminal = name === 'Bash';
+  // A command's description says what it is for; the command itself is one click away.
+  const summary = (terminal && isObject(input) ? str(input.description) : undefined) ?? inputSummary(input);
   return (
     <Trace>
       <TraceCollapsible>
         <TraceCollapsibleTrigger className={TRIGGER_CLASS}>
           <TraceLine status={traceStatus(result, running)}>
-            <TraceIcon>
-              <WrenchIcon />
-            </TraceIcon>
+            <TraceIcon>{terminal ? <TerminalIcon /> : <WrenchIcon />}</TraceIcon>
             <TraceTitle>
               <span className="font-medium">{name}</span>
               {summary !== '' ? ` ${summary}` : null}
@@ -375,7 +407,11 @@ export const ToolBlock = memo(function ToolBlock({ name, input, result, running 
           </TraceLine>
         </TraceCollapsibleTrigger>
         <TraceCollapsibleContent>
-          <ToolDetails input={input} result={result} running={running} />
+          {terminal ? (
+            <TerminalBlock input={input} result={result} running={running} />
+          ) : (
+            <ToolDetails input={input} result={result} running={running} />
+          )}
         </TraceCollapsibleContent>
       </TraceCollapsible>
     </Trace>
@@ -389,9 +425,10 @@ export function SubagentBlock({ name, input, result, running, children }: ToolPr
   const hasChildren = Array.isArray(children) ? children.length > 0 : Boolean(children);
   // The subagent's own text already ends with its answer, so the result is shown only when it is all there is.
   const showResult = result?.isError === true || !hasChildren;
+  const [open, setOpen] = useFollowOpen(running);
   return (
     <Trace>
-      <TraceCollapsible defaultOpen={running}>
+      <TraceCollapsible open={open} onOpenChange={setOpen}>
         <TraceCollapsibleTrigger className={TRIGGER_CLASS}>
           <TraceLine status={traceStatus(result, running)}>
             <TraceIcon>
@@ -417,6 +454,94 @@ export function SubagentBlock({ name, input, result, running, children }: ToolPr
   );
 }
 
+/** What one row of an activity group is, as far as the group's one-line summary needs to know. */
+export interface ActivityEntry {
+  /** A tool name, or `thinking`. */
+  name: string;
+  input: unknown;
+  failed: boolean;
+}
+
+interface ActivityKind {
+  tools: string[];
+  /** The input field naming what was acted on, so nine edits of one file count as one file. */
+  subject?: string;
+  label: (count: number, one: boolean) => string;
+}
+
+const ACTIVITY_KINDS: ActivityKind[] = [
+  {
+    tools: ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'],
+    subject: 'file_path',
+    label: (n, one) => (one ? 'edited a file' : `edited ${n} files`),
+  },
+  { tools: ['Bash'], label: (n, one) => (one ? 'ran a command' : `ran ${n} commands`) },
+  { tools: ['Read'], subject: 'file_path', label: (n, one) => (one ? 'read a file' : `read ${n} files`) },
+  { tools: ['Grep', 'Glob'], label: (n, one) => (one ? 'searched the code' : `searched the code ${n} times`) },
+  {
+    tools: ['WebSearch', 'WebFetch'],
+    label: (n, one) => (one ? 'looked something up online' : `looked ${n} things up online`),
+  },
+  { tools: ['Agent', 'Task'], label: (n, one) => (one ? 'ran a subagent' : `ran ${n} subagents`) },
+];
+
+function activitySummary(entries: ActivityEntry[]): string {
+  const parts: string[] = [];
+  const counted = new Set<ActivityEntry>();
+  for (const kind of ACTIVITY_KINDS) {
+    const subjects = new Set<unknown>();
+    for (const entry of entries) {
+      if (!kind.tools.includes(entry.name)) continue;
+      counted.add(entry);
+      const subject = kind.subject !== undefined && isObject(entry.input) ? str(entry.input[kind.subject]) : undefined;
+      subjects.add(subject ?? entry);
+    }
+    if (subjects.size > 0) parts.push(kind.label(subjects.size, PLURAL.select(subjects.size) === 'one'));
+  }
+  const others = entries.filter((entry) => !counted.has(entry) && entry.name !== 'thinking').length;
+  if (others > 0) parts.push(PLURAL.select(others) === 'one' ? 'used a tool' : `used ${others} tools`);
+  if (parts.length === 0) parts.push('thought');
+  const text = parts.join(', ');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** A run of consecutive thinking and tool rows folded into one line; open while the turn is still adding to it. A run of one shows its row bare. */
+export function ActivityGroup({
+  entries,
+  active,
+  children,
+}: {
+  entries: ActivityEntry[];
+  /** The run is the last thing in a turn that is still going. */
+  active: boolean;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useFollowOpen(active);
+  const failed = entries.filter((entry) => entry.failed).length;
+  // Same tree for one row and for many, so React keeps the rows mounted when a second one arrives.
+  const solo = entries.length === 1;
+  return (
+    <Trace>
+      <TraceCollapsible open={solo || open} onOpenChange={setOpen}>
+        {solo ? null : (
+          <TraceCollapsibleTrigger className={TRIGGER_CLASS}>
+            <TraceLine status={active ? 'running' : undefined}>
+              <TraceIcon>
+                <ListTreeIcon />
+              </TraceIcon>
+              <TraceTitle>{activitySummary(entries)}</TraceTitle>
+              {failed > 0 ? <TraceDescription className="text-destructive">{failed} failed</TraceDescription> : null}
+            </TraceLine>
+          </TraceCollapsibleTrigger>
+        )}
+        <TraceCollapsibleContent className={solo ? 'm-0 border-l-0 p-0' : 'flex flex-col gap-2'}>
+          {children}
+        </TraceCollapsibleContent>
+      </TraceCollapsible>
+    </Trace>
+  );
+}
+
 export const ErrorBlock = memo(function ErrorBlock({ text }: { text: string }) {
   return (
     <Message>
@@ -432,9 +557,10 @@ export const ErrorBlock = memo(function ErrorBlock({ text }: { text: string }) {
   );
 });
 
+const COMPACT_NUMBER = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
+
 export function formatTokens(tokens: number): string {
-  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
-  return tokens >= 1000 ? `${Math.round(tokens / 1000)}k` : String(tokens);
+  return COMPACT_NUMBER.format(tokens);
 }
 
 export const CompactionBlock = memo(function CompactionBlock({
