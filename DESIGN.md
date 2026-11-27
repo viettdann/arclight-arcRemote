@@ -1,0 +1,43 @@
+# Design
+
+## Product
+- arcRemote drives Claude Code on your own machines from a browser, often a phone. The most frequent task is reading a session and sending the next message; the costliest mistake is deleting a key, which disconnects every machine using it.
+- Evidence on hand: none. No customer counts, ratings or logos exist; never show any.
+- Anti-references: a marketing landing page, and a dashboard of metric cards. This is a working tool.
+
+## Surfaces, profiles, styles
+| Surface | Path/route | Profile | Style |
+| --- | --- | --- | --- |
+| Machines and onboarding | `client/src/routes/index.tsx` | tool | none |
+| Settings | `client/src/routes/settings.tsx` | tool | none |
+| Machine, folders, chat session | `client/src/routes/m.*` | tool | none |
+
+## Tokens
+- Source: `client/src/index.css` (`@theme inline` over CSS variables). Components use semantic tokens only.
+- Themes: light and dark, following `prefers-color-scheme`.
+
+## Decisions
+- Accent: none. The UI is neutral; `primary` (near-black, near-white in dark) marks the one primary action of a view and the current onboarding step.
+- Status: `success` is for a machine being online, `destructive` for errors and deletion. Nothing else is colored.
+- Type: Geist Variable at 14px base, weights 400, 500 and 600. Monospace only for keys, ids, paths, commands and output.
+- Radius: `--radius` 10px scale; rows and panels `rounded-lg`, chips and inline controls `rounded-md`.
+- Depth: hairlines and surface value (`border`, `muted`). Shadows only on floating layers (menus, dialogs, toasts).
+- Motion: 100 to 200ms, no spring. Collapsibles animate height.
+- Icons: lucide, 16px, default stroke.
+- **Secrets stay visible.** A key or command the user has to carry elsewhere is shown in full with a copy button, never masked or shown once.
+- **Work folds, answers stay.** In a session, thinking and tool calls collapse into one summary line per run; user messages and Claude's text are always open.
+- **One primary per view.** Rows use outline and ghost buttons; only the view's main action is filled.
+
+## Behavior conventions
+- Destructive actions: confirm in an `AlertDialog` that says what is lost and what stays.
+- Toasts: bottom right, for failures and for results the page does not show by itself.
+- Forms: one field with its submit button beside it; the button is disabled while the field is empty.
+- Inline edit: Enter and blur commit, Escape cancels.
+- Controls are 40px tall on touch and 32px from `md` up (`h-10 md:h-8`).
+
+## Components
+- Library: shadcn on Base UI in `client/src/components/ui`. Compose these before writing a new one; a value to copy uses `CopyField` or `CopyButton` from `components/copy-field.tsx`.
+
+## Don'ts
+- No ARIA attributes, roles or keyboard handlers added for accessibility (see `CLAUDE.md`).
+- Tool output is cut by lines with a "show more" control, not put in its own scroll area inside the chat scroll.
