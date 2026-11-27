@@ -11,6 +11,7 @@ import { Sheet, SheetClose, SheetContent, SheetDescription, SheetHeader, SheetTi
 import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
 import { toast } from '@/components/ui/toast';
+import { clearStoredState, useStoredState } from '@/hooks/use-stored-state';
 import { cn } from '@/lib/utils';
 
 type GitFile = GitStatusResponse['files'][number];
@@ -122,7 +123,8 @@ function Changes({ machineId, projectId, files }: { machineId: string; projectId
   const queryClient = useQueryClient();
   const [expanded, setExpanded] = useState<string | null>(null);
   const [checked, setChecked] = useState<string[]>([]);
-  const [message, setMessage] = useState('');
+  const messageKey = `arcremote.commit.${machineId}.${projectId}`;
+  const [message, setMessage] = useStoredState(messageKey, '');
 
   // A path that left the status (committed or reverted elsewhere) must not ride along in the next commit.
   const selected = checked.filter((path) => files.some((file) => file.path === path));
@@ -131,6 +133,8 @@ function Changes({ machineId, projectId, files }: { machineId: string; projectId
   const commit = useMutation({
     mutationFn: () => gitCommit(machineId, projectId, message.trim(), selected),
     onSuccess: (result) => {
+      // The sheet may have closed meanwhile, and an unmounted component no longer clears its stored copy.
+      clearStoredState(messageKey);
       setMessage('');
       setChecked([]);
       setExpanded(null);

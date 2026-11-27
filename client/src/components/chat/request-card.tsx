@@ -3,13 +3,13 @@ import type { ApprovalDecision, QuestionAnswers } from '@arcremote/shared/api';
 import type { PendingRequest } from '@arcremote/shared/events';
 import { useMutation } from '@tanstack/react-query';
 import { CircleHelpIcon, ShieldAlertIcon } from 'lucide-react';
-import { useState } from 'react';
 import { Streamdown } from 'streamdown';
 import { errorMessage, resolveRequest } from '@/api';
 import { Button } from '@/components/ui/button';
 import { CodeBlock, CodeBlockContent } from '@/components/ui/code-block';
 import { Input } from '@/components/ui/input';
 import { Item, ItemContent, ItemDescription, ItemFooter, ItemHeader, ItemMedia, ItemTitle } from '@/components/ui/item';
+import { clearStoredState, useStoredState } from '@/hooks/use-stored-state';
 
 export interface RequestCardProps {
   machineId: string;
@@ -69,10 +69,15 @@ function inputPreview(request: PendingRequest): string {
   }
 }
 
+function answersStorageKey(requestId: string): string {
+  return `arcremote.answers.${requestId}`;
+}
+
 function useResolve({ machineId, projectId, sessionId, request }: RequestCardProps) {
   return useMutation({
     mutationFn: (body: ApprovalDecision | QuestionAnswers) =>
       resolveRequest(machineId, projectId, sessionId, request.requestId, body),
+    onSuccess: () => clearStoredState(answersStorageKey(request.requestId)),
   });
 }
 
@@ -163,7 +168,7 @@ function QuestionCard(props: RequestCardProps) {
   const resolve = useResolve(props);
   const busy = resolve.isPending || resolve.isSuccess;
   const questions = parseQuestions(request.input);
-  const [answers, setAnswers] = useState<Record<number, Answer>>({});
+  const [answers, setAnswers] = useStoredState<Record<number, Answer>>(answersStorageKey(request.requestId), {});
 
   const update = (index: number, change: (answer: Answer) => Answer) =>
     setAnswers((current) => ({ ...current, [index]: change(current[index] ?? EMPTY_ANSWER) }));
