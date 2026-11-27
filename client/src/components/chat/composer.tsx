@@ -1,5 +1,7 @@
 import {
+  DEFAULT_MODEL_VALUE,
   IMAGE_MEDIA_TYPES,
+  latestModels,
   MAX_IMAGE_BYTES,
   MAX_IMAGES,
   type ModelsResponse,
@@ -522,9 +524,18 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
     // An empty list is read again on the next mount: a session started since then has stored one.
     staleTime: (query) => ((query.state.data?.length ?? 0) > 0 ? Number.POSITIVE_INFINITY : 0),
   });
-  const models: ModelsResponse = state.models.length > 0 ? state.models : (knownModels.data ?? []);
-  const currentModel = models.find((entry) => entry.value === model || entry.resolvedModel === model);
-  const modelLabel = currentModel?.displayName ?? model ?? 'Default';
+  const reportedModels: ModelsResponse = state.models.length > 0 ? state.models : (knownModels.data ?? []);
+  const models = latestModels(reportedModels);
+  // A session can run a model the picker no longer lists (an older version, `default`); it still gets its name, and the tick goes to the listed entry it resolves to.
+  const runningModel = reportedModels.find((entry) =>
+    model === null ? entry.value === DEFAULT_MODEL_VALUE : entry.value === model || entry.resolvedModel === model,
+  );
+  const currentModel =
+    models.find((entry) => entry.value === runningModel?.value) ??
+    models.find(
+      (entry) => runningModel?.resolvedModel !== undefined && entry.resolvedModel === runningModel.resolvedModel,
+    );
+  const modelLabel = (currentModel ?? runningModel)?.displayName ?? model ?? 'Default';
 
   const changeMode = useMutation({
     mutationFn: (next: PermissionMode) => {

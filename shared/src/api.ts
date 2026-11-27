@@ -111,6 +111,50 @@ export const ModelsResponse = z.array(
 );
 export type ModelsResponse = z.infer<typeof ModelsResponse>;
 
+/** The SDK's entry for whatever Claude Code runs when no model is passed. */
+export const DEFAULT_MODEL_VALUE = 'default';
+
+function parseModelId(id: string): { family: string; version: number[] } {
+  if (!id.startsWith('claude-')) return { family: id, version: [] };
+  // A trailing tag such as `[1m]` names a variant: it stays in the family and out of the version.
+  const tag = id.match(/\[[^\]]*\]$/)?.[0] ?? '';
+  const parts = id.slice(0, id.length - tag.length).split('-');
+  const numeric = (part: string) => /^\d+$/.test(part);
+  return {
+    family: parts.filter((part) => !numeric(part)).join('-') + tag,
+    // An eight-digit segment is a release date, not a version.
+    version: parts.filter((part) => numeric(part) && part.length < 8).map(Number),
+  };
+}
+
+function compareModelVersion(a: number[], b: number[]): number {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+/** The newest entry of each Claude family (`claude-opus-4-8` and `claude-opus-5-5` are one family, `claude-opus-5-5[1m]` another); `default` stays unless a kept entry resolves to the same model, and other ids pass through. */
+export function latestModels<T extends { value: string; resolvedModel?: string }>(models: T[]): T[] {
+  const best = new Map<string, { entry: T; version: number[] }>();
+  const defaults: T[] = [];
+  for (const entry of models) {
+    if (entry.value === DEFAULT_MODEL_VALUE) {
+      defaults.push(entry);
+      continue;
+    }
+    const { family, version } = parseModelId(entry.resolvedModel ?? entry.value);
+    const held = best.get(family);
+    if (!held || compareModelVersion(version, held.version) > 0) best.set(family, { entry, version });
+  }
+  const kept = [...best.values()].map((held) => held.entry);
+  const shownDefaults = defaults.filter(
+    (entry) => !kept.some((other) => other.resolvedModel !== undefined && other.resolvedModel === entry.resolvedModel),
+  );
+  return [...shownDefaults, ...kept];
+}
+
 export const DirsResponse = z.object({
   path: z.string(),
   parent: z.string().nullable(),
