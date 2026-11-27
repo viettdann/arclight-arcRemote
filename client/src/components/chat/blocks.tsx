@@ -4,6 +4,8 @@ import {
   BotIcon,
   BrainIcon,
   ListTreeIcon,
+  MessageCircleQuestionMarkIcon,
+  MessagesSquareIcon,
   TerminalIcon,
   TriangleAlertIcon,
   WrenchIcon,
@@ -33,13 +35,20 @@ import {
   TraceTitle,
 } from '@/components/ui/trace';
 import { useHighlightedCode } from '@/hooks/use-highlighted-code';
+import {
+  type ActivityEntry,
+  activitySummary,
+  isEditTool,
+  isObject,
+  isSubagentTool,
+  questionAnswers,
+  str,
+} from './tool-activity';
 
 // Past this size a tool output is cut for display: one huge output must not make the whole transcript slow.
 const OUTPUT_CHAR_LIMIT = 20_000;
 // An opened output starts this tall; the rest is one click away instead of a scroll area inside the scrolling chat.
 const OUTPUT_LINE_LIMIT = 16;
-
-const SUBAGENT_TOOLS = new Set(['Agent', 'Task']);
 
 // The copy button is 24 px; the pseudo-element widens its hit area to 40 px.
 const COPY_HIT_AREA = "relative after:absolute after:-inset-2 after:content-['']";
@@ -47,20 +56,6 @@ const COPY_HIT_AREA = "relative after:absolute after:-inset-2 after:content-['']
 const TRIGGER_CLASS = 'min-h-6 pointer-coarse:min-h-10';
 
 const PLURAL = new Intl.PluralRules('en');
-
-type Loose = Record<string, unknown>;
-
-function isObject(value: unknown): value is Loose {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function str(value: unknown): string | undefined {
-  return typeof value === 'string' ? value : undefined;
-}
-
-export function isSubagentTool(name: string): boolean {
-  return SUBAGENT_TOOLS.has(name);
-}
 
 // Model output is untrusted: an image the browser fetches by itself can carry session data away in its URL, so only inline images render and the rest become links the user chooses to open.
 export const MARKDOWN_COMPONENTS: Components = {
@@ -400,7 +395,8 @@ export const ToolBlock = memo(function ToolBlock({ name, input, result, running 
         <TraceCollapsibleTrigger className={TRIGGER_CLASS}>
           <TraceLine status={traceStatus(result, running)}>
             <TraceIcon>{terminal ? <TerminalIcon /> : <WrenchIcon />}</TraceIcon>
-            <TraceTitle>
+            {/* An edit is what the turn leaves behind, so its row reads stronger than the commands around it. */}
+            <TraceTitle className={isEditTool(name) && !result?.isError ? 'text-foreground' : undefined}>
               <span className="font-medium">{name}</span>
               {summary !== '' ? ` ${summary}` : null}
             </TraceTitle>
@@ -454,55 +450,60 @@ export function SubagentBlock({ name, input, result, running, children }: ToolPr
   );
 }
 
-/** What one row of an activity group is, as far as the group's one-line summary needs to know. */
-export interface ActivityEntry {
-  /** A tool name, or `thinking`. */
-  name: string;
-  input: unknown;
-  failed: boolean;
+/** The `advisor` call: its answer is encrypted for the model, so the row only says which model was consulted. */
+export function AdvisorBlock({ model, result, running }: { model?: string; result?: ToolResult; running: boolean }) {
+  const who = model ?? 'the advisor';
+  const title =
+    result && !result.isError ? `Consulted ${who}` : running ? `Consulting ${who}` : `No answer from ${who}`;
+  return (
+    <Trace>
+      <TraceLine status={traceStatus(result, running)}>
+        <TraceIcon>
+          <MessagesSquareIcon />
+        </TraceIcon>
+        <TraceTitle>{title}</TraceTitle>
+      </TraceLine>
+    </Trace>
+  );
 }
 
-interface ActivityKind {
-  tools: string[];
-  /** The input field naming what was acted on, so nine edits of one file count as one file. */
-  subject?: string;
-  label: (count: number, one: boolean) => string;
-}
-
-const ACTIVITY_KINDS: ActivityKind[] = [
-  {
-    tools: ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'],
-    subject: 'file_path',
-    label: (n, one) => (one ? 'edited a file' : `edited ${n} files`),
-  },
-  { tools: ['Bash'], label: (n, one) => (one ? 'ran a command' : `ran ${n} commands`) },
-  { tools: ['Read'], subject: 'file_path', label: (n, one) => (one ? 'read a file' : `read ${n} files`) },
-  { tools: ['Grep', 'Glob'], label: (n, one) => (one ? 'searched the code' : `searched the code ${n} times`) },
-  {
-    tools: ['WebSearch', 'WebFetch'],
-    label: (n, one) => (one ? 'looked something up online' : `looked ${n} things up online`),
-  },
-  { tools: ['Agent', 'Task'], label: (n, one) => (one ? 'ran a subagent' : `ran ${n} subagents`) },
-];
-
-function activitySummary(entries: ActivityEntry[]): string {
-  const parts: string[] = [];
-  const counted = new Set<ActivityEntry>();
-  for (const kind of ACTIVITY_KINDS) {
-    const subjects = new Set<unknown>();
-    for (const entry of entries) {
-      if (!kind.tools.includes(entry.name)) continue;
-      counted.add(entry);
-      const subject = kind.subject !== undefined && isObject(entry.input) ? str(entry.input[kind.subject]) : undefined;
-      subjects.add(subject ?? entry);
-    }
-    if (subjects.size > 0) parts.push(kind.label(subjects.size, PLURAL.select(subjects.size) === 'one'));
-  }
-  const others = entries.filter((entry) => !counted.has(entry) && entry.name !== 'thinking').length;
-  if (others > 0) parts.push(PLURAL.select(others) === 'one' ? 'used a tool' : `used ${others} tools`);
-  if (parts.length === 0) parts.push('thought');
-  const text = parts.join(', ');
-  return text.charAt(0).toUpperCase() + text.slice(1);
+/** An `AskUserQuestion` call: the questions stay in the transcript with what the user answered. */
+export function QuestionBlock({ input, result, running }: Omit<ToolProps, 'name'>) {
+  const text = result && !result.isError ? resultParts(result.content).text : undefined;
+  const rows = questionAnswers(input, text);
+  const title = running
+    ? 'Waiting for your answer'
+    : rows.length > 1
+      ? `Claude asked ${rows.length} questions`
+      : 'Claude asked a question';
+  return (
+    <Trace>
+      <TraceLine status={running ? 'running' : undefined}>
+        <TraceIcon>
+          <MessageCircleQuestionMarkIcon />
+        </TraceIcon>
+        <TraceTitle>{title}</TraceTitle>
+      </TraceLine>
+      {/* While the call waits, the request card below the transcript already shows the questions. */}
+      {running ? null : (
+        <div className="ml-[calc(--spacing(2)-1px)] flex min-w-0 flex-col gap-3 border-l pl-4 text-sm">
+          {rows.map((row) => (
+            <div key={row.question} className="flex min-w-0 flex-col gap-0.5">
+              <p className="wrap-break-word text-muted-foreground">{row.question}</p>
+              {text === undefined ? (
+                <p className="text-muted-foreground text-xs">Not answered</p>
+              ) : row.answer !== undefined ? (
+                <p className="wrap-break-word font-medium">{row.answer}</p>
+              ) : null}
+            </div>
+          ))}
+          {text !== undefined && (rows.length === 0 || rows.some((row) => row.answer === undefined)) ? (
+            <p className="whitespace-pre-wrap wrap-break-word">{text}</p>
+          ) : null}
+        </div>
+      )}
+    </Trace>
+  );
 }
 
 /** A run of consecutive thinking and tool rows folded into one line; open while the turn is still adding to it. A run of one shows its row bare. */

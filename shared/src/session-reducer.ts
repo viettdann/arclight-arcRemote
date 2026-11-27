@@ -60,6 +60,8 @@ export interface SessionState {
   models: ModelInfo[];
   permissionMode: PermissionMode | null;
   model: string | null;
+  /** The model the `advisor` tool consults; null until a message's usage names it. */
+  advisorModel: string | null;
   lastSeq: number;
   /** Per scope: the API message being delivered and how many of its blocks have arrived as `assistant` messages. */
   active: Record<string, { messageId: string; blocks: number }>;
@@ -77,6 +79,7 @@ export const initialSessionState: SessionState = {
   models: [],
   permissionMode: null,
   model: null,
+  advisorModel: null,
   lastSeq: 0,
   active: {},
 };
@@ -174,6 +177,14 @@ function reduceUser(state: SessionState, id: string, parent: string | null, mess
   return { ...state, toolResults, items: [...state.items, item] };
 }
 
+function advisorModelOf(usage: unknown): string | undefined {
+  if (!isObject(usage) || !Array.isArray(usage.iterations)) return undefined;
+  for (const iteration of usage.iterations) {
+    if (isObject(iteration) && iteration.type === 'advisor_message') return str(iteration.model);
+  }
+  return undefined;
+}
+
 function reduceAssistant(state: SessionState, id: string, parent: string | null, inner: Loose): SessionState {
   const content = Array.isArray(inner.content) ? inner.content : [];
   const scope = scopeOf(parent);
@@ -182,6 +193,7 @@ function reduceAssistant(state: SessionState, id: string, parent: string | null,
   const start = current?.messageId === messageId ? current.blocks : 0;
   const items = [...state.items];
   let drafts = state.drafts;
+  let toolResults = state.toolResults;
   // Every block of this API message up to the ones delivered here is final, so its draft goes even if a block was skipped.
   const delivered = start + content.length;
   for (const [key, draft] of Object.entries(state.drafts)) {
@@ -206,12 +218,22 @@ function reduceAssistant(state: SessionState, id: string, parent: string | null,
         name: str(block.name) ?? 'tool',
         input: block.input ?? {},
       });
+    } else if (block.type === 'advisor_tool_result') {
+      // The advisor answers inside the assistant message, not in a later user message.
+      const toolUseId = str(block.tool_use_id);
+      if (toolUseId === undefined) return;
+      const isError = isObject(block.content) && str(block.content.type)?.endsWith('_error') === true;
+      // Its answer is encrypted for the model alone, so only the fact that it answered is kept.
+      if (toolResults === state.toolResults) toolResults = { ...toolResults };
+      toolResults[toolUseId] = { content: isError ? block.content : '', isError };
     }
   });
   return {
     ...state,
     items,
     drafts,
+    toolResults,
+    advisorModel: advisorModelOf(inner.usage) ?? state.advisorModel,
     active: { ...state.active, [scope]: { messageId, blocks: delivered } },
   };
 }
@@ -222,6 +244,10 @@ function reduceStreamEvent(state: SessionState, parent: string | null, event: Lo
     const messageId = isObject(event.message) ? str(event.message.id) : undefined;
     if (messageId === undefined || state.active[scope]?.messageId === messageId) return state;
     return { ...state, active: { ...state.active, [scope]: { messageId, blocks: 0 } } };
+  }
+  if (event.type === 'message_delta') {
+    const advisorModel = advisorModelOf(event.usage) ?? state.advisorModel;
+    return advisorModel === state.advisorModel ? state : { ...state, advisorModel };
   }
   const current = state.active[scope];
   const index = typeof event.index === 'number' ? event.index : undefined;

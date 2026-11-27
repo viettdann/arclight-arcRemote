@@ -13,18 +13,19 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import type { StreamConnection } from '@/session/use-session-stream';
 import {
-  type ActivityEntry,
   ActivityGroup,
+  AdvisorBlock,
   CompactionBlock,
   ErrorBlock,
-  isSubagentTool,
   parseDraftInput,
+  QuestionBlock,
   SubagentBlock,
   TextBlock,
   ThinkingBlock,
   ToolBlock,
   UserBlock,
 } from './blocks';
+import { type ActivityEntry, ADVISOR_TOOL, isStandaloneTool, isSubagentTool, QUESTION_TOOL } from './tool-activity';
 
 const MAIN = 'main';
 
@@ -78,17 +79,21 @@ interface EntryBlockProps {
   running: boolean;
   /** The rendered blocks of the subagent this tool call started. */
   nested?: ReactNode;
+  /** The display name of the model the `advisor` tool consults, once known. */
+  advisor?: string;
 }
 
 // One component for a streaming block and the item that replaces it, so a tool row the user opened stays open across the swap.
 // The reducer keeps an item's object identity across updates, so an unchanged block skips rendering entirely.
-const EntryBlock = memo(function EntryBlock({ item, draft, result, running, nested }: EntryBlockProps) {
+const EntryBlock = memo(function EntryBlock({ item, draft, result, running, nested, advisor }: EntryBlockProps) {
   if (draft) {
     if (draft.type === 'text') return <TextBlock text={draft.text} streaming />;
     if (draft.type === 'thinking') return <ThinkingBlock text={draft.text} streaming />;
     const name = draft.name ?? 'tool';
     const input = parseDraftInput(draft.inputJson);
     if (isSubagentTool(name)) return <SubagentBlock name={name} input={input} running />;
+    if (name === ADVISOR_TOOL) return <AdvisorBlock model={advisor} running />;
+    if (name === QUESTION_TOOL) return <QuestionBlock input={input} running />;
     return <ToolBlock name={name} input={input} running />;
   }
   switch (item?.kind) {
@@ -106,6 +111,8 @@ const EntryBlock = memo(function EntryBlock({ item, draft, result, running, nest
           </SubagentBlock>
         );
       }
+      if (item.name === ADVISOR_TOOL) return <AdvisorBlock model={advisor} result={result} running={running} />;
+      if (item.name === QUESTION_TOOL) return <QuestionBlock input={item.input} result={result} running={running} />;
       return <ToolBlock name={item.name} input={item.input} result={result} running={running} />;
     case 'error':
       return <ErrorBlock text={item.text} />;
@@ -129,7 +136,11 @@ function draftEntry(key: string, draft: Draft): Entry {
 
 // Thinking and tool calls are the work between two things worth reading, so a run of them folds into one line.
 function isActivity(entry: Entry): boolean {
-  if ('item' in entry) return entry.item.kind === 'thinking' || entry.item.kind === 'tool';
+  if ('item' in entry) {
+    if (entry.item.kind === 'tool') return !isStandaloneTool(entry.item.name);
+    return entry.item.kind === 'thinking';
+  }
+  if (entry.draft.type === 'tool') return !isStandaloneTool(entry.draft.name ?? '');
   return entry.draft.type !== 'text';
 }
 
@@ -229,6 +240,11 @@ export function Transcript({ state, connection, loaded, commands = false }: Tran
   const draftIndex = useMemo(() => indexDrafts(drafts), [drafts]);
   const live = state.state === 'running' || state.state === 'requires_action';
   const hasDrafts = draftIndex.size > 0;
+  const advisor =
+    state.advisorModel === null
+      ? undefined
+      : (state.models.find((model) => model.value === state.advisorModel || model.resolvedModel === state.advisorModel)
+          ?.displayName ?? state.advisorModel);
 
   const blockProps = (item: TranscriptItem): EntryBlockProps => {
     if (item.kind !== 'tool') return { item, running: false };
@@ -258,7 +274,7 @@ export function Transcript({ state, connection, loaded, commands = false }: Tran
       ...(scopeDrafts ?? []).map(({ key, draft }) => draftEntry(key, draft)),
     ]);
     const entryProps = (entry: Entry): EntryBlockProps =>
-      'item' in entry ? blockProps(entry.item) : { draft: entry.draft, running: true };
+      'item' in entry ? { ...blockProps(entry.item), advisor } : { draft: entry.draft, running: true, advisor };
     return rows.map((row, position) => {
       const [first] = row;
       if (first === undefined) return null;

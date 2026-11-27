@@ -212,3 +212,43 @@ test('a mode or model change logged as a status is what a reconnecting viewer re
   expect(state.permissionMode).toBe('bypassPermissions');
   expect(state.model).toBe('opus');
 });
+
+test('an advisor call is answered by the result block of its own assistant message, and names its model', () => {
+  const usage = { iterations: [{ type: 'message' }, { type: 'advisor_message', model: 'claude-advisor-test' }] };
+  const state = reduceAll(initialSessionState, [
+    { seq: 1, ...assistant('a-1', 'msg_a', { type: 'server_tool_use', id: 'srv_1', name: 'advisor', input: {} }) },
+    {
+      seq: 2,
+      ...sdk({
+        type: 'assistant',
+        uuid: 'a-2',
+        parent_tool_use_id: null,
+        message: {
+          id: 'msg_a',
+          role: 'assistant',
+          usage,
+          content: [
+            {
+              type: 'advisor_tool_result',
+              tool_use_id: 'srv_1',
+              content: { type: 'advisor_redacted_result', encrypted_content: 'opaque' },
+            },
+          ],
+        },
+      }),
+    },
+    { seq: 3, ...assistant('a-3', 'msg_b', { type: 'server_tool_use', id: 'srv_2', name: 'advisor', input: {} }) },
+    {
+      seq: 4,
+      ...assistant('a-4', 'msg_b', {
+        type: 'advisor_tool_result',
+        tool_use_id: 'srv_2',
+        content: { type: 'advisor_tool_result_error', error_code: 'overloaded' },
+      }),
+    },
+  ]);
+  expect(state.toolResults.srv_1).toEqual({ content: '', isError: false });
+  expect(state.toolResults.srv_2?.isError).toBe(true);
+  expect(state.advisorModel).toBe('claude-advisor-test');
+  expect(state.items.map((item) => item.kind)).toEqual(['tool', 'tool']);
+});
