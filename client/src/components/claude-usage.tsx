@@ -24,27 +24,28 @@ export function bindingUsageLeft(windows: readonly UsageWindow[], now: number): 
   return lefts.length === 0 ? null : Math.min(...lefts);
 }
 
-function formatResetsAt(at: number, now: number): string {
+export function formatResetsAt(at: number, now: number): string {
   const minutes = Math.max(1, Math.round((at - now) / 60_000));
   if (minutes < 60) return `in ${minutes}m`;
   if (minutes < 24 * 60) return `in ${Math.floor(minutes / 60)}h ${minutes % 60}m`;
   return new Date(at).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' });
 }
 
-function UsageRing({ left }: { left: number | null }) {
+/** A 16px ring filled clockwise to `percent`; `className` colors the filled arc. */
+export function Ring({ percent, className }: { percent: number | null; className: string }) {
   const r = 6;
   const c = 2 * Math.PI * r;
   return (
     <svg className="size-4 shrink-0 fill-none stroke-2" viewBox="0 0 16 16">
       <circle className="stroke-border" cx="8" cy="8" r={r} />
-      {left === null || left === 0 ? null : (
+      {percent === null || percent <= 0 ? null : (
         <circle
-          className={left <= LOW_LEFT_PERCENT ? 'stroke-destructive' : 'stroke-foreground'}
+          className={className}
           cx="8"
           cy="8"
           r={r}
           strokeLinecap="round"
-          strokeDasharray={`${(left / 100) * c} ${c}`}
+          strokeDasharray={`${(Math.min(100, percent) / 100) * c} ${c}`}
           transform="rotate(-90 8 8)"
         />
       )}
@@ -52,20 +53,59 @@ function UsageRing({ left }: { left: number | null }) {
   );
 }
 
-/** A ring with what is left of the tightest Claude plan window; tapping it lists every window. */
-export function ClaudeUsage({ machineId, online }: { machineId: string; online: boolean }) {
-  const [open, setOpen] = useState(false);
+/** The plan usage shared by the sidebar and the composer; undefined while loading and for an account without plan limits. */
+export function useClaudeUsage(machineId: string, enabled: boolean): ClaudeUsageResponse | undefined {
   const usage = useQuery({
     queryKey: qk.usage(machineId),
     queryFn: () => getClaudeUsage(machineId),
-    enabled: online,
-    // An arcremote older than 1.2.0 answers 404; the ring then stays hidden.
+    enabled,
+    // An arcremote older than 1.2.0 answers 404; the usage then stays hidden.
     retry: false,
     staleTime: USAGE_POLL_MS,
-    refetchInterval: USAGE_POLL_MS,
+    refetchInterval: enabled ? USAGE_POLL_MS : false,
   });
   const data = usage.data;
-  if (data === undefined || (!data.available && data.error === null)) return null;
+  if (data === undefined || (!data.available && data.error === null)) return undefined;
+  return data;
+}
+
+/** Every plan window with what is left of it and when it resets. */
+export function ClaudeUsageWindows({ data, now }: { data: ClaudeUsageResponse; now: number }) {
+  return (
+    <>
+      {data.error !== null ? <p className="break-words text-muted-foreground">{data.error}</p> : null}
+      {data.windows.map((window) => {
+        const windowLeft = usageLeft(window, now);
+        return (
+          <div key={window.label} className="flex items-baseline justify-between gap-3">
+            <span className="truncate text-muted-foreground">{window.label}</span>
+            <span className="shrink-0 tabular-nums">
+              {windowLeft === null ? (
+                'Reset, refreshing'
+              ) : (
+                <>
+                  <span className={cn('font-medium', windowLeft <= LOW_LEFT_PERCENT && 'text-destructive')}>
+                    {windowLeft}%
+                  </span>{' '}
+                  left
+                  {window.resetsAt !== null ? (
+                    <span className="text-muted-foreground"> · {formatResetsAt(window.resetsAt, now)}</span>
+                  ) : null}
+                </>
+              )}
+            </span>
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+/** A ring with what is left of the tightest Claude plan window; tapping it lists every window. */
+export function ClaudeUsage({ machineId, online }: { machineId: string; online: boolean }) {
+  const [open, setOpen] = useState(false);
+  const data = useClaudeUsage(machineId, online);
+  if (data === undefined) return null;
 
   const now = Date.now();
   const left = bindingUsageLeft(data.windows, now);
@@ -74,7 +114,10 @@ export function ClaudeUsage({ machineId, online }: { machineId: string; online: 
   return (
     <Collapsible open={open} onOpenChange={setOpen} render={<SidebarMenuItem />}>
       <CollapsibleTrigger render={<SidebarMenuButton className="h-10 md:h-8" />}>
-        <UsageRing left={left} />
+        <Ring
+          percent={left}
+          className={left !== null && left <= LOW_LEFT_PERCENT ? 'stroke-destructive' : 'stroke-foreground'}
+        />
         <span className="min-w-0 flex-1 truncate">Claude usage</span>
         <span
           className={cn(
@@ -87,27 +130,7 @@ export function ClaudeUsage({ machineId, online }: { machineId: string; online: 
       </CollapsibleTrigger>
       <CollapsibleContent>
         <div className="flex flex-col gap-1 px-2 pt-1 pb-2 text-xs">
-          {data.error !== null ? <p className="break-words text-muted-foreground">{data.error}</p> : null}
-          {data.windows.map((window) => {
-            const windowLeft = usageLeft(window, now);
-            return (
-              <div key={window.label} className="flex items-baseline justify-between gap-3">
-                <span className="truncate text-muted-foreground">{window.label}</span>
-                <span className="shrink-0 tabular-nums">
-                  {windowLeft === null ? (
-                    'Reset, refreshing'
-                  ) : (
-                    <>
-                      <span className="font-medium">{windowLeft}%</span> left
-                      {window.resetsAt !== null ? (
-                        <span className="text-muted-foreground"> · {formatResetsAt(window.resetsAt, now)}</span>
-                      ) : null}
-                    </>
-                  )}
-                </span>
-              </div>
-            );
-          })}
+          <ClaudeUsageWindows data={data} now={now} />
           <p className="text-muted-foreground">
             {data.plan !== null ? `${data.plan[0]?.toUpperCase()}${data.plan.slice(1)} plan · ` : ''}checked{' '}
             {new Date(data.checkedAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}

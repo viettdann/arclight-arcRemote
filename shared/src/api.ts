@@ -242,8 +242,10 @@ export type SetModelResponse = z.infer<typeof SetModelResponse>;
 /** The slice of `Query.getContextUsage()` the context meter reads; the route returns the SDK's whole result. */
 export const ContextUsageResponse = z.looseObject({
   totalTokens: z.number(),
+  /** The window the CLI enforces: the model's, or less when `CLAUDE_CODE_AUTO_COMPACT_WINDOW` caps it. */
   maxTokens: z.number(),
-  percentage: z.number(),
+  autoCompactThreshold: z.number().optional(),
+  isAutoCompactEnabled: z.boolean().optional(),
   categories: z.array(z.looseObject({ name: z.string(), tokens: z.number(), kind: z.string().optional() })),
 });
 export type ContextUsageResponse = z.infer<typeof ContextUsageResponse>;

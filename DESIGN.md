@@ -18,7 +18,7 @@
 
 ## Decisions
 - Accent: none. The UI is neutral; `primary` (near-black, near-white in dark) marks the one primary action of a view and the current onboarding step.
-- Status: `success` is for a machine being online, `destructive` for errors and deletion. Nothing else is colored.
+- Status: `success` is for a machine being online, `destructive` for errors and deletion. The composer's context ring is the one gauge: `success`, then `warning`, then `destructive` as the session nears compaction. Nothing else is colored.
 - Type: Geist Variable at 14px base, weights 400, 500 and 600. Monospace only for keys, ids, paths, commands and output.
 - Radius: `--radius` 10px scale; frame panels `rounded-xl`, rows and other panels `rounded-lg`, chips and inline controls `rounded-md`.
 - Depth: hairlines and surface value (`border`, `muted`). The sidebar shares the page surface and a hairline separates it; grey fills mark hover and selection, never a region's background. Outline buttons and inputs carry `shadow-xs`; larger shadows only on floating layers (menus, dialogs, toasts).

@@ -6,7 +6,6 @@ import {
   MAX_IMAGES,
   type ModelsResponse,
   type PermissionMode,
-  type SessionRunState,
   type SessionSummary,
 } from '@arcremote/shared/api';
 import { isVersionAtLeast } from '@arcremote/shared/release';
@@ -36,7 +35,6 @@ import {
   createSession,
   errorMessage,
   forkSession,
-  getContextUsage,
   interruptSession,
   listMentions,
   listModels,
@@ -69,12 +67,10 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
 import { InputGroup, InputGroupAddon, InputGroupTextarea } from '@/components/ui/input-group';
-import { Progress, ProgressLabel, ProgressValue } from '@/components/ui/progress';
 import { toast } from '@/components/ui/toast';
 import { useDebounced } from '@/hooks/use-debounced';
-import { formatTokens } from './blocks';
+import { ContextMeter } from './context-meter';
 import { loadDraftImages, saveDraftImages } from './draft-images';
 
 const DRAFT_PREFIX = 'arcremote.draft.';
@@ -120,6 +116,7 @@ const MODE_OPTIONS: { mode: PermissionMode; description: string }[] = [
 
 // The bar stays compact on touch too; the menu rows are what grow for a finger.
 const TOOL_BUTTON = 'size-6 shrink-0 [&_svg]:size-3.5';
+const TURN_BUTTON = 'size-7 shrink-0 [&_svg]:size-4';
 const MENU_ITEM = 'pointer-coarse:min-h-10 pointer-coarse:py-2.5 pointer-coarse:text-base';
 const PICKER_TRIGGER =
   'h-6 min-w-0 shrink gap-1 rounded-md border px-2 font-normal text-muted-foreground text-xs [&_svg]:size-3.5 max-sm:[&>svg:last-child:not(:first-child)]:hidden';
@@ -300,76 +297,6 @@ function SuggestionList({
       ))}
       {items.length === 0 && status ? <p className="px-2 py-2.5 text-muted-foreground text-sm">{status}</p> : null}
     </div>
-  );
-}
-
-function ContextMeter({
-  machineId,
-  projectId,
-  sessionId,
-  runState,
-}: {
-  machineId: string;
-  projectId: string;
-  sessionId: string;
-  runState: SessionRunState | null;
-}) {
-  const [open, setOpen] = useState(false);
-  const usage = useQuery({
-    queryKey: qk.context(machineId, projectId, sessionId),
-    queryFn: () => getContextUsage(machineId, projectId, sessionId),
-    retry: false,
-    staleTime: Number.POSITIVE_INFINITY,
-    // The cached figure may predate turns that ran while this session was not on screen.
-    refetchOnMount: 'always',
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-  });
-  const { refetch } = usage;
-  const previous = useRef(runState);
-  // Usage changes when a turn ends, which is the moment the run state falls back to idle.
-  useEffect(() => {
-    const before = previous.current;
-    previous.current = runState;
-    if (runState === 'idle' && before !== null && before !== 'idle') void refetch();
-  }, [runState, refetch]);
-
-  // A failed call means the session is not live (`session_not_live`) or unreachable; there is no usage to show either way.
-  if (usage.isError || !usage.data) return null;
-  const { totalTokens, maxTokens, percentage, categories } = usage.data;
-  const percent = Math.round(percentage);
-  const top = [...categories]
-    .filter((category) => category.tokens > 0)
-    .sort((a, b) => b.tokens - a.tokens)
-    .slice(0, 6);
-  return (
-    <HoverCard open={open} onOpenChange={setOpen}>
-      <HoverCardTrigger
-        // A preview card opens on hover only, so a tap opens it too; the default trigger is a link.
-        render={<button type="button" />}
-        onClick={() => setOpen(true)}
-        aria-label={`Context used: ${percent}%`}
-        className="flex h-6 shrink-0 items-center justify-center rounded-md px-1.5 text-muted-foreground text-xs tabular-nums outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
-      >
-        {percent}%
-      </HoverCardTrigger>
-      <HoverCardContent side="top" align="end" className="flex w-64 max-w-[calc(100vw-2rem)] flex-col gap-3">
-        <Progress value={Math.min(100, Math.max(0, percentage))}>
-          <ProgressLabel>Context</ProgressLabel>
-          <ProgressValue>{() => `${formatTokens(totalTokens)} / ${formatTokens(maxTokens)}`}</ProgressValue>
-        </Progress>
-        {top.length > 0 ? (
-          <ul className="flex flex-col gap-1 text-xs">
-            {top.map((category) => (
-              <li key={category.name} className="flex min-w-0 items-center justify-between gap-2">
-                <span className="min-w-0 truncate text-muted-foreground">{category.name}</span>
-                <span className="shrink-0 tabular-nums">{formatTokens(category.tokens)}</span>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-      </HoverCardContent>
-    </HoverCard>
   );
 }
 
@@ -988,7 +915,7 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
                 <Button
                   variant="outline"
                   size="icon"
-                  className={`${TOOL_BUTTON} ${SOFT_DISABLED}`}
+                  className={`${TURN_BUTTON} ${SOFT_DISABLED}`}
                   aria-label="Stop"
                   disabled={interrupt.isPending}
                   focusableWhenDisabled
@@ -1003,7 +930,7 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
                   disabled={!canSend}
                   focusableWhenDisabled
                   aria-label={send.isPending ? 'Sending' : running ? 'Queue message' : 'Send'}
-                  className={`${TOOL_BUTTON} ${SOFT_DISABLED}`}
+                  className={`${TURN_BUTTON} ${SOFT_DISABLED}`}
                   onClick={() => submit()}
                 >
                   {send.isPending ? <Loader2Icon className="animate-spin" /> : <ArrowUpIcon />}
