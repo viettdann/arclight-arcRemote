@@ -1,4 +1,3 @@
-import type { Database } from 'bun:sqlite';
 import type {
   CanUseTool,
   ModelInfo,
@@ -13,7 +12,7 @@ import type {
 } from '@anthropic-ai/claude-agent-sdk';
 import type { PermissionMode, ResolveRequestBody, SessionRunState } from '@arcremote/shared/api';
 import type { PendingRequest, RequestOutcome } from '@arcremote/shared/events';
-import { putThinkingSummary, setWebSessionModel, setWebSessionPermissionMode } from '../db';
+import { putThinkingSummary, setWebSessionModel, setWebSessionPermissionMode, type ArcremoteDb } from '../db';
 import type { SessionLog } from './session-log';
 import { ThinkingTracker } from './thinking';
 
@@ -32,7 +31,7 @@ export class SessionError extends Error {
 }
 
 export interface LiveSessionOptions {
-  db: Database;
+  db: ArcremoteDb;
   sessionId: string;
   dir: string;
   log: SessionLog;
@@ -99,7 +98,7 @@ export class LiveSession {
   /** Resolves once the `Query` has ended and every pending request has been cancelled. */
   readonly closed: Promise<void>;
 
-  private readonly db: Database;
+  private readonly db: ArcremoteDb;
   private readonly query: Query;
   private readonly input = new InputQueue();
   private readonly pending = new Map<string, Pending>();

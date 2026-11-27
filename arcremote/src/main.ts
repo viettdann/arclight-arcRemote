@@ -196,7 +196,7 @@ async function start(): Promise<void> {
     try {
       await tunnel.stop();
       await manager.closeAll();
-      db.close();
+      db.$client.close();
     } catch (error) {
       console.warn(`arcremote: stop was not clean: ${describe(error)}`);
     }

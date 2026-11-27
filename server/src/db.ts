@@ -3,43 +3,33 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { ApiKeyInfo, CreateKeyResponse } from '@arcremote/shared/api';
 import { randomId } from '@arcremote/shared/tunnel';
+import { and, desc, eq, isNull } from 'drizzle-orm';
+import { type BunSQLiteDatabase, drizzle } from 'drizzle-orm/bun-sqlite';
+import V1 from '../migrations/0000_init.sql' with { type: 'text' };
+import * as schema from './schema';
+import { apiKeys, machines } from './schema';
 
-const V1 = `
-CREATE TABLE api_keys (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  key_hash TEXT NOT NULL UNIQUE,
-  created_at INTEGER NOT NULL,
-  last_used_at INTEGER
-);
-CREATE TABLE machines (
-  id TEXT PRIMARY KEY,
-  api_key_id TEXT NOT NULL REFERENCES api_keys (id) ON DELETE CASCADE,
-  name TEXT,
-  claimed_at INTEGER NOT NULL
-);
-CREATE INDEX machines_api_key_id ON machines (api_key_id);
-`;
-
-/** Ordered; `PRAGMA user_version` counts how many have run. Append only. */
+/** Ordered output of `drizzle-kit generate`; `PRAGMA user_version` counts how many have run. Append only. */
 export const MIGRATIONS: readonly string[] = [V1];
 
-export function openDb(path: string): Database {
+export type ServerDb = BunSQLiteDatabase<typeof schema> & { $client: Database };
+
+export function openDb(path: string): ServerDb {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
-  const db = new Database(path, { create: true, strict: true });
-  db.run('PRAGMA journal_mode = WAL');
+  const client = new Database(path, { create: true, strict: true });
+  client.run('PRAGMA journal_mode = WAL');
   // The key-to-machines cascade depends on it, and SQLite leaves it off per connection.
-  db.run('PRAGMA foreign_keys = ON');
-  const row = db.query<{ user_version: number }, []>('PRAGMA user_version').get();
+  client.run('PRAGMA foreign_keys = ON');
+  const row = client.query<{ user_version: number }, []>('PRAGMA user_version').get();
   for (let version = row?.user_version ?? 0; version < MIGRATIONS.length; version++) {
-    const sql = MIGRATIONS[version];
-    if (sql === undefined) break;
-    db.transaction(() => {
-      db.run(sql);
-      db.run(`PRAGMA user_version = ${version + 1}`);
+    const migration = MIGRATIONS[version];
+    if (migration === undefined) break;
+    client.transaction(() => {
+      client.run(migration);
+      client.run(`PRAGMA user_version = ${version + 1}`);
     })();
   }
-  return db;
+  return drizzle({ client, schema });
 }
 
 /** The only form of a key the database holds. */
@@ -48,51 +38,43 @@ export function hashApiKey(key: string): string {
 }
 
 /** The returned `key` exists nowhere else: only its hash is stored. */
-export function createApiKey(db: Database, name: string, now = Date.now()): CreateKeyResponse {
+export function createApiKey(db: ServerDb, name: string, now = Date.now()): CreateKeyResponse {
   const id = randomId('key-', 10);
   const key = randomId('arc-rmt-', 24);
-  db.run('INSERT INTO api_keys (id, name, key_hash, created_at, last_used_at) VALUES (?, ?, ?, ?, NULL)', [
-    id,
-    name,
-    hashApiKey(key),
-    now,
-  ]);
+  db.insert(apiKeys)
+    .values({ id, name, keyHash: hashApiKey(key), createdAt: now, lastUsedAt: null })
+    .run();
   return { id, name, key };
 }
 
 /** Also stamps the key's `last_used_at`, so call it only to authenticate a connection. */
-export function findApiKeyByToken(db: Database, token: string, now = Date.now()): { id: string } | null {
-  return db
-    .query<{ id: string }, [number, string]>('UPDATE api_keys SET last_used_at = ? WHERE key_hash = ? RETURNING id')
-    .get(now, hashApiKey(token));
+export function findApiKeyByToken(db: ServerDb, token: string, now = Date.now()): { id: string } | null {
+  return (
+    db
+      .update(apiKeys)
+      .set({ lastUsedAt: now })
+      .where(eq(apiKeys.keyHash, hashApiKey(token)))
+      .returning({ id: apiKeys.id })
+      .get() ?? null
+  );
 }
 
-interface ApiKeyRow {
-  id: string;
-  name: string;
-  created_at: number;
-  last_used_at: number | null;
-}
-
-export function listApiKeys(db: Database): ApiKeyInfo[] {
+export function listApiKeys(db: ServerDb): ApiKeyInfo[] {
   return db
-    .query<ApiKeyRow, []>('SELECT id, name, created_at, last_used_at FROM api_keys ORDER BY created_at DESC, id')
-    .all()
-    .map((row) => ({ id: row.id, name: row.name, createdAt: row.created_at, lastUsedAt: row.last_used_at }));
+    .select({ id: apiKeys.id, name: apiKeys.name, createdAt: apiKeys.createdAt, lastUsedAt: apiKeys.lastUsedAt })
+    .from(apiKeys)
+    .orderBy(desc(apiKeys.createdAt), apiKeys.id)
+    .all();
 }
 
 /** Returns the ids of the machines deleted with the key; empty for an unknown key. */
-export function deleteApiKey(db: Database, id: string): string[] {
-  return db.transaction((): string[] => {
-    const machineIds = db
-      .query<{ id: string }, [string]>('SELECT id FROM machines WHERE api_key_id = ?')
-      .all(id)
-      .map((row) => row.id);
+export function deleteApiKey(db: ServerDb, id: string): string[] {
+  return db.transaction((tx): string[] => {
     // Deleted explicitly too, so the result does not depend on the cascade.
-    db.run('DELETE FROM machines WHERE api_key_id = ?', [id]);
-    db.run('DELETE FROM api_keys WHERE id = ?', [id]);
-    return machineIds;
-  })();
+    const deleted = tx.delete(machines).where(eq(machines.apiKeyId, id)).returning({ id: machines.id }).all();
+    tx.delete(apiKeys).where(eq(apiKeys.id, id)).run();
+    return deleted.map((row) => row.id);
+  });
 }
 
 export interface MachineRow {
@@ -102,57 +84,40 @@ export interface MachineRow {
   claimedAt: number;
 }
 
-interface MachineDbRow {
-  id: string;
-  api_key_id: string;
-  name: string | null;
-  claimed_at: number;
+export function listMachines(db: ServerDb): MachineRow[] {
+  return db.select().from(machines).orderBy(machines.claimedAt, machines.id).all();
 }
 
-function toMachine(row: MachineDbRow): MachineRow {
-  return { id: row.id, apiKeyId: row.api_key_id, name: row.name, claimedAt: row.claimed_at };
-}
-
-export function listMachines(db: Database): MachineRow[] {
-  return db
-    .query<MachineDbRow, []>('SELECT id, api_key_id, name, claimed_at FROM machines ORDER BY claimed_at, id')
-    .all()
-    .map(toMachine);
-}
-
-export function getMachine(db: Database, id: string): MachineRow | null {
-  const row = db
-    .query<MachineDbRow, [string]>('SELECT id, api_key_id, name, claimed_at FROM machines WHERE id = ?')
-    .get(id);
-  return row ? toMachine(row) : null;
+export function getMachine(db: ServerDb, id: string): MachineRow | null {
+  return db.select().from(machines).where(eq(machines.id, id)).get() ?? null;
 }
 
 /** The first key to connect an id owns it; `name` is stored only while the stored name is null. False when another key owns the id. */
 export function claimMachine(
-  db: Database,
+  db: ServerDb,
   id: string,
   apiKeyId: string,
   name: string | null,
   now = Date.now(),
 ): boolean {
-  return db.transaction((): boolean => {
-    db.run('INSERT INTO machines (id, api_key_id, name, claimed_at) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO NOTHING', [
-      id,
-      apiKeyId,
-      name,
-      now,
-    ]);
-    const owner = db.query<{ api_key_id: string }, [string]>('SELECT api_key_id FROM machines WHERE id = ?').get(id);
-    if (owner?.api_key_id !== apiKeyId) return false;
-    if (name !== null) db.run('UPDATE machines SET name = ? WHERE id = ? AND name IS NULL', [name, id]);
+  return db.transaction((tx): boolean => {
+    tx.insert(machines).values({ id, apiKeyId, name, claimedAt: now }).onConflictDoNothing().run();
+    const owner = tx.select({ apiKeyId: machines.apiKeyId }).from(machines).where(eq(machines.id, id)).get();
+    if (owner?.apiKeyId !== apiKeyId) return false;
+    if (name !== null) {
+      tx.update(machines)
+        .set({ name })
+        .where(and(eq(machines.id, id), isNull(machines.name)))
+        .run();
+    }
     return true;
-  })();
+  });
 }
 
-export function renameMachine(db: Database, id: string, name: string): boolean {
-  return db.run('UPDATE machines SET name = ? WHERE id = ?', [name, id]).changes > 0;
+export function renameMachine(db: ServerDb, id: string, name: string): boolean {
+  return db.update(machines).set({ name }).where(eq(machines.id, id)).returning({ id: machines.id }).all().length > 0;
 }
 
-export function deleteMachine(db: Database, id: string): boolean {
-  return db.run('DELETE FROM machines WHERE id = ?', [id]).changes > 0;
+export function deleteMachine(db: ServerDb, id: string): boolean {
+  return db.delete(machines).where(eq(machines.id, id)).returning({ id: machines.id }).all().length > 0;
 }

@@ -1,4 +1,3 @@
-import type { Database } from 'bun:sqlite';
 import type { MachineStatus, UpdateResponse } from '@arcremote/shared/api';
 import { Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
@@ -6,9 +5,10 @@ import { machineRoutes } from './routes/machine';
 import { projectRoutes } from './routes/projects';
 import { sessionRoutes } from './routes/sessions';
 import { SessionError, type SessionManager } from './session/session-manager';
+import type { ArcremoteDb } from './db';
 
 export interface AppDeps {
-  db: Database;
+  db: ArcremoteDb;
   manager: SessionManager;
   /** The Claude Code version the SDK ships; null when it cannot be read. */
   claudeCodeVersion: string | null;

@@ -1,0 +1,33 @@
+import type { PermissionMode } from '@arcremote/shared/api';
+import { integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+
+export const meta = sqliteTable('meta', {
+  key: text('key').primaryKey(),
+  value: text('value').notNull(),
+});
+
+export const projects = sqliteTable('projects', {
+  id: text('id').primaryKey(),
+  path: text('path').notNull().unique(),
+  name: text('name').notNull(),
+  lastOpenedAt: integer('last_opened_at').notNull(),
+});
+
+export const webSessions = sqliteTable('web_sessions', {
+  sessionId: text('session_id').primaryKey(),
+  permissionMode: text('permission_mode').$type<PermissionMode>().notNull(),
+  model: text('model'),
+  lastWriteMs: integer('last_write_ms'),
+  createdAt: integer('created_at').notNull(),
+});
+
+export const thinkingSummaries = sqliteTable(
+  'thinking_summaries',
+  {
+    sessionId: text('session_id').notNull(),
+    messageId: text('message_id').notNull(),
+    blockIndex: integer('block_index').notNull(),
+    text: text('text').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.sessionId, table.messageId, table.blockIndex] })],
+);

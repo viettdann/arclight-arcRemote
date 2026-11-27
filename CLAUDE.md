@@ -47,7 +47,8 @@
 - Never cut input validation at trust boundaries, error handling that prevents data loss, or security to save code.
 - No placeholders (`// ...`, `// rest of code`, skeletons); requested code runs as delivered.
 - Names are found by grep: exported names carry their object (`validateSmtpConfig`), one spelling per concept, event names, error codes and log keys as whole literals, error messages with a unique literal prefix. Rename a name that no longer fits, except serialized or string contract names.
-- arcremote migrations: a migration not yet in a tagged arcremote release is edited in place; once in one, a schema change appends a new `V<n>` to `MIGRATIONS` in `arcremote/src/db.ts`.
+- Migrations (arcremote, server): change `src/schema.ts`, run `bunx drizzle-kit generate --name <name>` in the package, and import the new `migrations/*.sql` into `MIGRATIONS` in `src/db.ts`. A migration not yet in a tagged arcremote release is regenerated in place (delete `migrations/`, generate again); once in one, only append.
+- Migration names: always pass `--name`, never keep drizzle-kit's random name. Write snake_case `<verb>_<table>[_<column>]` naming the schema change, e.g. `add_projects_pinned`, `drop_web_sessions_model`, `create_audit_log`; `init` only for `0000`. No vague words (`update`, `fix`, `changes`, `misc`); one migration covering two unrelated changes is two migrations.
 
 ## Writing
 

@@ -3,54 +3,37 @@ import { mkdirSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import type { PermissionMode, Project } from '@arcremote/shared/api';
 import { randomId, randomMachineId } from '@arcremote/shared/tunnel';
+import { desc, eq, sql } from 'drizzle-orm';
+import { type BunSQLiteDatabase, drizzle } from 'drizzle-orm/bun-sqlite';
+import V1 from '../migrations/0000_init.sql' with { type: 'text' };
+import * as schema from './schema';
+import { meta, projects, thinkingSummaries, webSessions } from './schema';
 
-const V1 = `
-CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE projects (
-  id TEXT PRIMARY KEY,
-  path TEXT NOT NULL UNIQUE,
-  name TEXT NOT NULL,
-  last_opened_at INTEGER NOT NULL
-);
-CREATE TABLE web_sessions (
-  session_id TEXT PRIMARY KEY,
-  permission_mode TEXT NOT NULL,
-  model TEXT,
-  last_write_ms INTEGER,
-  created_at INTEGER NOT NULL
-);
-CREATE TABLE thinking_summaries (
-  session_id TEXT NOT NULL,
-  message_id TEXT NOT NULL,
-  block_index INTEGER NOT NULL,
-  text TEXT NOT NULL,
-  PRIMARY KEY (session_id, message_id, block_index)
-);
-`;
-
-/** Ordered; `PRAGMA user_version` counts how many have run. Append only. */
+/** Ordered output of `drizzle-kit generate`; `PRAGMA user_version` counts how many have run. Append only. */
 export const MIGRATIONS: readonly string[] = [V1];
 
-export function openDb(path: string): Database {
+export type ArcremoteDb = BunSQLiteDatabase<typeof schema> & { $client: Database };
+
+export function openDb(path: string): ArcremoteDb {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
-  const db = new Database(path, { create: true, strict: true });
-  db.run('PRAGMA journal_mode = WAL');
-  db.run('PRAGMA foreign_keys = ON');
-  const row = db.query<{ user_version: number }, []>('PRAGMA user_version').get();
+  const client = new Database(path, { create: true, strict: true });
+  client.run('PRAGMA journal_mode = WAL');
+  client.run('PRAGMA foreign_keys = ON');
+  const row = client.query<{ user_version: number }, []>('PRAGMA user_version').get();
   for (let version = row?.user_version ?? 0; version < MIGRATIONS.length; version++) {
-    const sql = MIGRATIONS[version];
-    if (sql === undefined) break;
-    db.transaction(() => {
-      db.run(sql);
-      db.run(`PRAGMA user_version = ${version + 1}`);
+    const migration = MIGRATIONS[version];
+    if (migration === undefined) break;
+    client.transaction(() => {
+      client.run(migration);
+      client.run(`PRAGMA user_version = ${version + 1}`);
     })();
   }
-  return db;
+  return drizzle({ client, schema });
 }
 
 /** The id this data directory answers to: fixed on first start, and a different `ARCREMOTE_ID` afterwards is refused. */
-export function getOrCreateMachineId(db: Database, configured: string | undefined): string {
-  const stored = db.query<{ value: string }, [string]>('SELECT value FROM meta WHERE key = ?').get('machine_id');
+export function getOrCreateMachineId(db: ArcremoteDb, configured: string | undefined): string {
+  const stored = db.select({ value: meta.value }).from(meta).where(eq(meta.key, 'machine_id')).get();
   if (stored) {
     if (configured !== undefined && configured !== stored.value) {
       throw new Error(
@@ -60,50 +43,32 @@ export function getOrCreateMachineId(db: Database, configured: string | undefine
     return stored.value;
   }
   const id = configured ?? randomMachineId();
-  db.run('INSERT INTO meta (key, value) VALUES (?, ?)', ['machine_id', id]);
+  db.insert(meta).values({ key: 'machine_id', value: id }).run();
   return id;
 }
 
-interface ProjectRow {
-  id: string;
-  path: string;
-  name: string;
-  last_opened_at: number;
+export function listProjects(db: ArcremoteDb): Project[] {
+  return db.select().from(projects).orderBy(desc(projects.lastOpenedAt)).all();
 }
 
-function toProject(row: ProjectRow): Project {
-  return { id: row.id, path: row.path, name: row.name, lastOpenedAt: row.last_opened_at };
-}
-
-export function listProjects(db: Database): Project[] {
-  return db
-    .query<ProjectRow, []>('SELECT id, path, name, last_opened_at FROM projects ORDER BY last_opened_at DESC')
-    .all()
-    .map(toProject);
-}
-
-export function getProject(db: Database, id: string): Project | null {
-  const row = db
-    .query<ProjectRow, [string]>('SELECT id, path, name, last_opened_at FROM projects WHERE id = ?')
-    .get(id);
-  return row ? toProject(row) : null;
+export function getProject(db: ArcremoteDb, id: string): Project | null {
+  return db.select().from(projects).where(eq(projects.id, id)).get() ?? null;
 }
 
 /** Inserts the path, or stamps `last_opened_at` when it is already open. */
-export function openProject(db: Database, path: string, now = Date.now()): Project {
+export function openProject(db: ArcremoteDb, path: string, now = Date.now()): Project {
   const row = db
-    .query<ProjectRow, [string, string, string, number]>(
-      `INSERT INTO projects (id, path, name, last_opened_at) VALUES (?, ?, ?, ?)
-       ON CONFLICT (path) DO UPDATE SET last_opened_at = excluded.last_opened_at
-       RETURNING id, path, name, last_opened_at`,
-    )
-    .get(randomId('prj-', 10), path, basename(path) || path, now);
+    .insert(projects)
+    .values({ id: randomId('prj-', 10), path, name: basename(path) || path, lastOpenedAt: now })
+    .onConflictDoUpdate({ target: projects.path, set: { lastOpenedAt: now } })
+    .returning()
+    .get();
   if (!row) throw new Error(`arcremote-db: could not open project ${path}`);
-  return toProject(row);
+  return row;
 }
 
-export function deleteProject(db: Database, id: string): boolean {
-  return db.run('DELETE FROM projects WHERE id = ?', [id]).changes > 0;
+export function deleteProject(db: ArcremoteDb, id: string): boolean {
+  return db.delete(projects).where(eq(projects.id, id)).returning({ id: projects.id }).all().length > 0;
 }
 
 export interface WebSession {
@@ -115,63 +80,45 @@ export interface WebSession {
   createdAt: number;
 }
 
-interface WebSessionRow {
-  session_id: string;
-  permission_mode: string;
-  model: string | null;
-  last_write_ms: number | null;
-  created_at: number;
+export function getWebSession(db: ArcremoteDb, sessionId: string): WebSession | null {
+  return db.select().from(webSessions).where(eq(webSessions.sessionId, sessionId)).get() ?? null;
 }
 
-function toWebSession(row: WebSessionRow): WebSession {
-  return {
-    sessionId: row.session_id,
-    permissionMode: row.permission_mode as PermissionMode,
-    model: row.model,
-    lastWriteMs: row.last_write_ms,
-    createdAt: row.created_at,
-  };
-}
-
-export function getWebSession(db: Database, sessionId: string): WebSession | null {
-  const row = db
-    .query<WebSessionRow, [string]>(
-      'SELECT session_id, permission_mode, model, last_write_ms, created_at FROM web_sessions WHERE session_id = ?',
-    )
-    .get(sessionId);
-  return row ? toWebSession(row) : null;
-}
-
-export function listWebSessionIds(db: Database): Set<string> {
-  const rows = db.query<{ session_id: string }, []>('SELECT session_id FROM web_sessions').all();
-  return new Set(rows.map((row) => row.session_id));
+export function listWebSessionIds(db: ArcremoteDb): Set<string> {
+  const rows = db.select({ sessionId: webSessions.sessionId }).from(webSessions).all();
+  return new Set(rows.map((row) => row.sessionId));
 }
 
 export function insertWebSession(
-  db: Database,
+  db: ArcremoteDb,
   session: { sessionId: string; permissionMode: PermissionMode; model?: string | null; lastWriteMs?: number | null },
   now = Date.now(),
 ): void {
-  db.run(
-    'INSERT INTO web_sessions (session_id, permission_mode, model, last_write_ms, created_at) VALUES (?, ?, ?, ?, ?)',
-    [session.sessionId, session.permissionMode, session.model ?? null, session.lastWriteMs ?? null, now],
-  );
+  db.insert(webSessions)
+    .values({
+      sessionId: session.sessionId,
+      permissionMode: session.permissionMode,
+      model: session.model ?? null,
+      lastWriteMs: session.lastWriteMs ?? null,
+      createdAt: now,
+    })
+    .run();
 }
 
-export function setWebSessionPermissionMode(db: Database, sessionId: string, mode: PermissionMode): void {
-  db.run('UPDATE web_sessions SET permission_mode = ? WHERE session_id = ?', [mode, sessionId]);
+export function setWebSessionPermissionMode(db: ArcremoteDb, sessionId: string, mode: PermissionMode): void {
+  db.update(webSessions).set({ permissionMode: mode }).where(eq(webSessions.sessionId, sessionId)).run();
 }
 
-export function setWebSessionModel(db: Database, sessionId: string, model: string | null): void {
-  db.run('UPDATE web_sessions SET model = ? WHERE session_id = ?', [model, sessionId]);
+export function setWebSessionModel(db: ArcremoteDb, sessionId: string, model: string | null): void {
+  db.update(webSessions).set({ model }).where(eq(webSessions.sessionId, sessionId)).run();
 }
 
-export function setWebSessionLastWrite(db: Database, sessionId: string, lastWriteMs: number): void {
-  db.run('UPDATE web_sessions SET last_write_ms = ? WHERE session_id = ?', [lastWriteMs, sessionId]);
+export function setWebSessionLastWrite(db: ArcremoteDb, sessionId: string, lastWriteMs: number): void {
+  db.update(webSessions).set({ lastWriteMs }).where(eq(webSessions.sessionId, sessionId)).run();
 }
 
-export function deleteWebSession(db: Database, sessionId: string): void {
-  db.run('DELETE FROM web_sessions WHERE session_id = ?', [sessionId]);
+export function deleteWebSession(db: ArcremoteDb, sessionId: string): void {
+  db.delete(webSessions).where(eq(webSessions.sessionId, sessionId)).run();
 }
 
 export interface ThinkingSummary {
@@ -180,32 +127,36 @@ export interface ThinkingSummary {
   text: string;
 }
 
-export function putThinkingSummary(db: Database, sessionId: string, summary: ThinkingSummary): void {
-  db.run(
-    `INSERT INTO thinking_summaries (session_id, message_id, block_index, text) VALUES (?, ?, ?, ?)
-     ON CONFLICT (session_id, message_id, block_index) DO UPDATE SET text = excluded.text`,
-    [sessionId, summary.messageId, summary.blockIndex, summary.text],
-  );
+export function putThinkingSummary(db: ArcremoteDb, sessionId: string, summary: ThinkingSummary): void {
+  db.insert(thinkingSummaries)
+    .values({ sessionId, ...summary })
+    .onConflictDoUpdate({
+      target: [thinkingSummaries.sessionId, thinkingSummaries.messageId, thinkingSummaries.blockIndex],
+      set: { text: summary.text },
+    })
+    .run();
 }
 
-export function listThinkingSummaries(db: Database, sessionId: string): ThinkingSummary[] {
+export function listThinkingSummaries(db: ArcremoteDb, sessionId: string): ThinkingSummary[] {
   return db
-    .query<{ message_id: string; block_index: number; text: string }, [string]>(
-      'SELECT message_id, block_index, text FROM thinking_summaries WHERE session_id = ?',
-    )
-    .all(sessionId)
-    .map((row) => ({ messageId: row.message_id, blockIndex: row.block_index, text: row.text }));
+    .select({
+      messageId: thinkingSummaries.messageId,
+      blockIndex: thinkingSummaries.blockIndex,
+      text: thinkingSummaries.text,
+    })
+    .from(thinkingSummaries)
+    .where(eq(thinkingSummaries.sessionId, sessionId))
+    .all();
 }
 
 /** Gives a fork the summaries of its source; a fork keeps the API message ids the summaries are keyed by. */
-export function copyThinkingSummaries(db: Database, fromSessionId: string, toSessionId: string): void {
+export function copyThinkingSummaries(db: ArcremoteDb, fromSessionId: string, toSessionId: string): void {
   db.run(
-    `INSERT OR REPLACE INTO thinking_summaries (session_id, message_id, block_index, text)
-     SELECT ?, message_id, block_index, text FROM thinking_summaries WHERE session_id = ?`,
-    [toSessionId, fromSessionId],
+    sql`INSERT OR REPLACE INTO ${thinkingSummaries} (session_id, message_id, block_index, text)
+        SELECT ${toSessionId}, message_id, block_index, text FROM ${thinkingSummaries} WHERE session_id = ${fromSessionId}`,
   );
 }
 
-export function deleteThinkingSummaries(db: Database, sessionId: string): void {
-  db.run('DELETE FROM thinking_summaries WHERE session_id = ?', [sessionId]);
+export function deleteThinkingSummaries(db: ArcremoteDb, sessionId: string): void {
+  db.delete(thinkingSummaries).where(eq(thinkingSummaries.sessionId, sessionId)).run();
 }

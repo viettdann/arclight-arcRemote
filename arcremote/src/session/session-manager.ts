@@ -1,7 +1,6 @@
-import type { Database } from 'bun:sqlite';
 import { getSessionInfo, getSessionMessages, query, type SessionMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { PermissionMode, SessionRunState } from '@arcremote/shared/api';
-import { getWebSession, insertWebSession, setWebSessionLastWrite } from '../db';
+import { getWebSession, insertWebSession, setWebSessionLastWrite, type ArcremoteDb } from '../db';
 import { loadHistory } from './history';
 import { LiveSession, type QueryFn, SessionError } from './live-session';
 import { SessionLog } from './session-log';
@@ -12,10 +11,10 @@ const IDLE_CLOSE_MS = 10 * 60_000;
 const COLD_GRACE_MS = 5_000;
 
 export interface SessionManagerOptions {
-  db: Database;
+  db: ArcremoteDb;
   /** Undefined lets the SDK find Claude Code by itself (a source run). */
   claudeBin?: string;
-  /** The value of `CLAUDE_AGENT_SDK_CLIENT_APP`, e.g. `arcremote/0.1.0`. */
+  /** The value of `CLAUDE_AGENT_SDK_CLIENT_APP`, e.g. `arcremote/1.0.0`. */
   clientApp: string;
   log?: (line: string) => void;
   /** How long a live session must stay unused before `closeIdle` closes it. */
@@ -36,7 +35,7 @@ export interface EnsureLiveOptions {
 }
 
 export class SessionManager {
-  private readonly db: Database;
+  private readonly db: ArcremoteDb;
   private readonly claudeBin: string | undefined;
   private readonly clientApp: string;
   private readonly logLine: (line: string) => void;

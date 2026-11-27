@@ -1,11 +1,10 @@
-import type { Database } from 'bun:sqlite';
 import { resolve } from 'node:path';
 import { type ApiErrorBody, type HealthResponse, MAX_IMAGE_BYTES, MAX_IMAGES, ROUTES } from '@arcremote/shared/api';
 import { TUNNEL_PATH } from '@arcremote/shared/tunnel';
 import { serveStatic } from '@hono/bun';
 import type { Server, WebSocketHandler } from 'bun';
 import { type Context, Hono } from 'hono';
-import { openDb } from './db';
+import { openDb, type ServerDb } from './db';
 import { loadServerEnv, type ServerEnv } from './env';
 import { ReleaseCatalog, type ReleasesView } from './releases/catalog';
 import { keyRoutes } from './routes/keys';
@@ -15,7 +14,7 @@ import { authorizeTunnel } from './tunnel/authorize';
 import { TunnelRegistry, type TunnelSocketData } from './tunnel/registry';
 
 export interface AppDeps {
-  db: Database;
+  db: ServerDb;
   registry: TunnelRegistry;
   catalog: ReleaseCatalog;
   /** Origin written into the served install.sh. */

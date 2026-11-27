@@ -1,4 +1,3 @@
-import type { Database } from 'bun:sqlite';
 import {
   type ApiErrorBody,
   type MachineInfo,
@@ -8,14 +7,14 @@ import {
 } from '@arcremote/shared/api';
 import { type ArcremoteManifest, isReleaseVersion } from '@arcremote/shared/release';
 import { Hono } from 'hono';
-import { deleteMachine, getMachine, listMachines, renameMachine } from '../db';
+import { deleteMachine, getMachine, listMachines, renameMachine, type ServerDb } from '../db';
 import { createMachineClient } from '../machine-client';
 import type { ReleaseCatalog } from '../releases/catalog';
 import type { TunnelRegistry, TunnelStatus } from '../tunnel/registry';
 import { invalidRequest } from './keys';
 
 export interface MachineRouteDeps {
-  db: Database;
+  db: ServerDb;
   registry: TunnelRegistry;
   catalog: ReleaseCatalog;
 }

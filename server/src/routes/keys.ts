@@ -1,4 +1,3 @@
-import type { Database } from 'bun:sqlite';
 import {
   type ApiErrorBody,
   type ApiKeyInfo,
@@ -8,11 +7,11 @@ import {
   ROUTES,
 } from '@arcremote/shared/api';
 import { Hono } from 'hono';
-import { createApiKey, deleteApiKey, listApiKeys } from '../db';
+import { createApiKey, deleteApiKey, listApiKeys, type ServerDb } from '../db';
 import type { TunnelRegistry } from '../tunnel/registry';
 
 export interface KeyRouteDeps {
-  db: Database;
+  db: ServerDb;
   registry: TunnelRegistry;
 }
 

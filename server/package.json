@@ -1,6 +1,6 @@
 {
   "name": "@arcremote/server",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,6 +10,7 @@
   "dependencies": {
     "@arcremote/shared": "workspace:*",
     "@hono/bun": "1.0.1",
+    "drizzle-orm": "0.45.4",
     "hono": "^4.13.19",
     "zod": "^4.6.7"
   },

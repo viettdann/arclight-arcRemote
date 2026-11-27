@@ -8,6 +8,7 @@
       "!**/dist",
       "!**/.release",
       "!**/data",
+      "!**/migrations/meta",
       "!client/src/components/ui",
       "!client/src/hooks/use-highlighted-code.ts",
       "!client/src/hooks/use-mobile.ts",
