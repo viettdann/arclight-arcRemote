@@ -10,7 +10,7 @@ import type {
 import { ResolveRequestBody } from '@arcremote/shared/api';
 import { getWebSession, insertWebSession, openDb } from '../src/db';
 import type { QueryFn } from '../src/session/live-session';
-import { SessionManager } from '../src/session/session-manager';
+import { claudeUsageResponse, SessionManager } from '../src/session/session-manager';
 
 const SID = '22222222-2222-4222-8222-222222222222';
 const DIR = '/project';
@@ -407,4 +407,43 @@ test('sendNow on an idle session sends a plain turn', async () => {
 
   expect(proc.calls).toEqual(['send:next']);
   await manager.closeAll();
+});
+
+test('a failed usage read is reported as unavailable and cached, so concurrent and later polls start one probe', async () => {
+  const { manager, processes } = setup();
+  // The fake process has no usage method, so the read throws like a CLI that does not answer it.
+  const [first, second] = await Promise.all([manager.usage(), manager.usage()]);
+  expect(first).toBe(second);
+  expect(first.available).toBe(false);
+  expect(first.error).toBeString();
+  await manager.usage();
+  expect(processes).toHaveLength(1);
+});
+
+test('claudeUsageResponse keeps only windows with a utilization and reports API-key accounts as unavailable', () => {
+  const window = (utilization: number | null, resets_at: string | null) => ({ utilization, resets_at });
+  const usage = {
+    subscription_type: 'max',
+    rate_limits_available: true,
+    rate_limits: {
+      five_hour: window(17, '2026-01-01T05:00:00Z'),
+      seven_day: window(49, null),
+      seven_day_opus: null,
+      seven_day_sonnet: window(null, null),
+      model_scoped: [{ display_name: 'Fable', ...window(3, 'not a date') }],
+    },
+  } as unknown as Parameters<typeof claudeUsageResponse>[0];
+  expect(claudeUsageResponse(usage, 1).windows).toEqual([
+    { label: '5 hours', usedPercent: 17, resetsAt: Date.parse('2026-01-01T05:00:00Z') },
+    { label: 'Weekly', usedPercent: 49, resetsAt: null },
+    { label: 'Weekly (Fable)', usedPercent: 3, resetsAt: null },
+  ]);
+  const apiKey = { ...usage, subscription_type: null, rate_limits_available: false };
+  expect(claudeUsageResponse(apiKey, 1)).toEqual({
+    available: false,
+    plan: null,
+    windows: [],
+    checkedAt: 1,
+    error: null,
+  });
 });

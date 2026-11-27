@@ -1,7 +1,13 @@
 import { readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { DirSearchResponse, DirsResponse, MachineStatus, ModelsResponse } from '@arcremote/shared/api';
+import type {
+  ClaudeUsageResponse,
+  DirSearchResponse,
+  DirsResponse,
+  MachineStatus,
+  ModelsResponse,
+} from '@arcremote/shared/api';
 import { rankFileMatches } from '@arcremote/shared/file-rank';
 import { type Context, Hono } from 'hono';
 import type { AppDeps } from '../app';
@@ -42,6 +48,8 @@ export function machineRoutes(deps: AppDeps): Hono {
   });
 
   app.get('/models', async (c) => c.json((await deps.manager.models()) satisfies ModelsResponse));
+
+  app.get('/usage', async (c) => c.json((await deps.manager.usage()) satisfies ClaudeUsageResponse));
 
   app.get('/dirs', async (c) => {
     const path = resolveUserPath(c.req.query('path') || homedir());

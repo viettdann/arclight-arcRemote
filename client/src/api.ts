@@ -1,6 +1,7 @@
 import {
   type ApiKeyInfo,
   type ApprovalDecision,
+  type ClaudeUsageResponse,
   type ContextUsageResponse,
   type CreateKeyResponse,
   type DirSearchResponse,
@@ -102,6 +103,7 @@ export const qk = {
   machines: ['machines'] as const,
   machineStatus: (machineId: string) => ['machine', machineId, 'status'] as const,
   models: (machineId: string) => ['machine', machineId, 'models'] as const,
+  usage: (machineId: string) => ['machine', machineId, 'usage'] as const,
   dirs: (machineId: string, path: string | undefined) => ['machine', machineId, 'dirs', path ?? ''] as const,
   dirSearch: (machineId: string, root: string | undefined, q: string) =>
     ['machine', machineId, 'dirSearch', root ?? '', q] as const,
@@ -134,6 +136,7 @@ const M = ROUTES.machine;
 
 export const getMachineStatus = (m: string) => api<MachineStatus>(machinePath(m, M.status));
 export const listModels = (m: string) => api<ModelsResponse>(machinePath(m, M.models));
+export const getClaudeUsage = (m: string) => api<ClaudeUsageResponse>(machinePath(m, M.usage));
 export const listDirs = (m: string, path?: string) => api<DirsResponse>(withQuery(machinePath(m, M.dirs), { path }));
 export const searchDirs = (m: string, root: string | undefined, q: string, signal?: AbortSignal) =>
   api<DirSearchResponse>(withQuery(machinePath(m, M.dirSearch), { root, q }), { signal });

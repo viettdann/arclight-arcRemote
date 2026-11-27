@@ -5,6 +5,7 @@
 ### Added
 
 - `GET /dirs/search?root=&q=` finds folders under `root` whose path fuzzily matches `q`, using ripgrep and the `@` mention ranking; hidden folders are skipped and the walk stops at depth 8 or after 8 seconds.
+- `GET /usage` reports the Claude plan's rate-limit windows (percent used and reset time) from a one-off Claude Code probe, cached for 5 minutes; a failed read is reported as unavailable instead of an error.
 
 ### Changed
 

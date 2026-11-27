@@ -19,6 +19,7 @@ export const ROUTES = {
     dirs: '/dirs',
     dirSearch: '/dirs/search',
     models: '/models',
+    usage: '/usage',
     update: '/update',
     projects: '/projects',
     project: (pid: string) => `/projects/${seg(pid)}`,
@@ -111,6 +112,16 @@ export const ModelsResponse = z.array(
   }),
 );
 export type ModelsResponse = z.infer<typeof ModelsResponse>;
+
+/** The Claude plan's rate-limit windows; `available` is false for API keys, 3P providers, or a failed read (`error`). */
+export const ClaudeUsageResponse = z.object({
+  available: z.boolean(),
+  plan: z.string().nullable(),
+  windows: z.array(z.object({ label: z.string(), usedPercent: z.number(), resetsAt: z.number().nullable() })),
+  checkedAt: z.number(),
+  error: z.string().nullable(),
+});
+export type ClaudeUsageResponse = z.infer<typeof ClaudeUsageResponse>;
 
 /** The SDK's entry for whatever Claude Code runs when no model is passed. */
 export const DEFAULT_MODEL_VALUE = 'default';

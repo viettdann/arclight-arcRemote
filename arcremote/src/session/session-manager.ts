@@ -3,11 +3,12 @@ import {
   getSessionInfo,
   getSessionMessages,
   type ModelInfo,
+  type Query,
   query,
   type SDKUserMessage,
   type SessionMessage,
 } from '@anthropic-ai/claude-agent-sdk';
-import type { PermissionMode, SessionRunState } from '@arcremote/shared/api';
+import type { ClaudeUsageResponse, PermissionMode, SessionRunState } from '@arcremote/shared/api';
 import {
   getKnownModels,
   getWebSession,
@@ -24,7 +25,36 @@ export { SessionError } from './live-session';
 
 const IDLE_CLOSE_MS = 10 * 60_000;
 const COLD_GRACE_MS = 5_000;
-const MODELS_PROBE_TIMEOUT_MS = 60_000;
+const PROBE_TIMEOUT_MS = 60_000;
+// Each read starts a Claude Code process, so viewers polling the ring share one read per window.
+const USAGE_TTL_MS = 5 * 60_000;
+
+type ClaudeUsage = Awaited<ReturnType<Query['usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET']>>;
+type UsageWindow = { utilization: number | null; resets_at: string | null } | null | undefined;
+
+const CLAUDE_USAGE_WINDOWS = [
+  ['five_hour', '5 hours'],
+  ['seven_day', 'Weekly'],
+  ['seven_day_opus', 'Weekly (Opus)'],
+  ['seven_day_sonnet', 'Weekly (Sonnet)'],
+  ['seven_day_oauth_apps', 'Weekly (OAuth apps)'],
+] as const;
+
+/** Keeps the windows Claude Code reports a utilization for, in plan order, then the model-scoped ones. */
+export function claudeUsageResponse(usage: ClaudeUsage, checkedAt: number): ClaudeUsageResponse {
+  const limits = usage.rate_limits_available ? usage.rate_limits : null;
+  const windows: ClaudeUsageResponse['windows'] = [];
+  const add = (label: string, w: UsageWindow) => {
+    if (!w || w.utilization === null) return;
+    const at = w.resets_at === null ? Number.NaN : Date.parse(w.resets_at);
+    windows.push({ label, usedPercent: w.utilization, resetsAt: Number.isNaN(at) ? null : at });
+  };
+  if (limits) {
+    for (const [key, label] of CLAUDE_USAGE_WINDOWS) add(label, limits[key]);
+    for (const m of limits.model_scoped ?? []) add(`Weekly (${m.display_name})`, m);
+  }
+  return { available: limits !== null, plan: usage.subscription_type, windows, checkedAt, error: null };
+}
 
 export interface SessionManagerOptions {
   db: ArcremoteDb;
@@ -70,6 +100,8 @@ export class SessionManager {
   private readonly cold = new Map<string, SessionLog>();
   private readonly loading = new Map<string, Promise<SessionLog>>();
   private probingModels: Promise<ModelInfo[]> | undefined;
+  private probingUsage: Promise<ClaudeUsageResponse> | undefined;
+  private cachedUsage: ClaudeUsageResponse | undefined;
 
   constructor(options: SessionManagerOptions) {
     this.db = options.db;
@@ -94,6 +126,44 @@ export class SessionManager {
   }
 
   private async probeModels(): Promise<ModelInfo[]> {
+    const models = await this.probe('models', 'claude models:', (q) => q.supportedModels());
+    if (models.length > 0) putKnownModels(this.db, models);
+    return models;
+  }
+
+  /** The plan's rate-limit windows, read at most once per `USAGE_TTL_MS`; a failed read is cached as unavailable too. */
+  async usage(): Promise<ClaudeUsageResponse> {
+    const cached = this.cachedUsage;
+    if (cached && Date.now() - cached.checkedAt < USAGE_TTL_MS) return cached;
+    this.probingUsage ??= this.probe('usage', 'claude usage:', (q) =>
+      q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET(),
+    )
+      .then(
+        (usage) => claudeUsageResponse(usage, Date.now()),
+        (error: unknown): ClaudeUsageResponse => ({
+          available: false,
+          plan: null,
+          windows: [],
+          checkedAt: Date.now(),
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      )
+      .then((result) => {
+        this.cachedUsage = result;
+        return result;
+      })
+      .finally(() => {
+        this.probingUsage = undefined;
+      });
+    return this.probingUsage;
+  }
+
+  /** Starts Claude Code without sending a message, runs one control request on it, and closes it. */
+  private async probe<T>(
+    what: 'models' | 'usage',
+    logKey: 'claude models:' | 'claude usage:',
+    read: (q: Query) => Promise<T>,
+  ): Promise<T> {
     let release = () => {};
     const held = new Promise<void>((resolve) => {
       release = resolve;
@@ -110,21 +180,19 @@ export class SessionManager {
         persistSession: false,
         ...(this.claudeBin ? { pathToClaudeCodeExecutable: this.claudeBin } : {}),
         env: { ...process.env, CLAUDE_AGENT_SDK_CLIENT_APP: this.clientApp },
-        stderr: (data) => this.logLine(`claude models: ${data.trimEnd()}`),
+        stderr: (data) => this.logLine(`${logKey} ${data.trimEnd()}`),
       },
     });
     let timer: ReturnType<typeof setTimeout> | undefined;
     // A CLI that stays alive without answering would otherwise hold every later request on this promise.
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(
-        () => reject(new Error('arcremote-models: Claude Code did not report its models in time')),
-        MODELS_PROBE_TIMEOUT_MS,
+        () => reject(new Error(`arcremote-probe: Claude Code did not report its ${what} in time`)),
+        PROBE_TIMEOUT_MS,
       );
     });
     try {
-      const models = await Promise.race([probe.supportedModels(), timeout]);
-      if (models.length > 0) putKnownModels(this.db, models);
-      return models;
+      return await Promise.race([read(probe), timeout]);
     } finally {
       clearTimeout(timer);
       release();

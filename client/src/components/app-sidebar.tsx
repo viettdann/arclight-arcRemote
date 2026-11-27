@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { ChevronsUpDownIcon, FolderIcon, FolderOpenIcon, MonitorIcon, PlusIcon, SettingsIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { errorMessage, listMachines, listProjects, listSessions, qk } from '@/api';
+import { ClaudeUsage } from '@/components/claude-usage';
 import { FolderPicker } from '@/components/folder-picker';
 import { OnlineDot } from '@/components/online-dot';
 import { SessionActions } from '@/components/session-actions';
@@ -74,8 +75,9 @@ export function AppSidebar({ machineId }: { machineId: string }) {
         ) : null}
       </SidebarContent>
 
-      <SidebarFooter className="px-4">
+      <SidebarFooter className="px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:pb-2">
         <SidebarMenu>
+          <ClaudeUsage machineId={machineId} online={machine?.online ?? false} />
           <SidebarMenuItem>
             <SidebarMenuButton
               className="h-10 data-[status=active]:bg-sidebar-accent data-[status=active]:font-medium md:h-8"
