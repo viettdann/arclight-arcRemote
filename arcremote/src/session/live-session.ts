@@ -307,7 +307,11 @@ export class LiveSession {
       }
       pending.settle('answered', {
         behavior: 'allow',
-        updatedInput: { ...input, answers: body.answers },
+        updatedInput: {
+          ...input,
+          answers: body.answers,
+          ...(body.annotations ? { annotations: body.annotations } : {}),
+        },
         toolUseID: request.toolUseID,
       });
       return;

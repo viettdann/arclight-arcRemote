@@ -9,6 +9,7 @@ import {
   CircleHelpIcon,
   ClipboardCheckIcon,
   PencilIcon,
+  PlusIcon,
   ShieldAlertIcon,
   XIcon,
 } from 'lucide-react';
@@ -125,6 +126,8 @@ interface Answer {
   /** "Other" is picked, so the typed text is part of the answer. */
   other?: boolean;
   text: string;
+  /** Set once "Add note" is pressed, so an emptied note keeps its box open. */
+  note?: string;
 }
 
 const EMPTY_ANSWER: Answer = { selected: [], text: '' };
@@ -137,6 +140,13 @@ function answerValue(question: Question, answer: Answer): string {
   const typed = answer.text.trim();
   if (question.options.length === 0) return typed;
   return [...answer.selected, answer.other ? typed : ''].filter((part) => part !== '').join(', ');
+}
+
+// The SDK reads `preview` as the one option the user settled on, so it is sent only for a single pick.
+function pickedPreview(question: Question, answer: Answer): string | undefined {
+  if (question.multiSelect || answer.other || answer.selected.length !== 1) return undefined;
+  const preview = question.options.find((option) => option.label === answer.selected[0])?.preview?.trim();
+  return preview || undefined;
 }
 
 function Choice({
@@ -223,11 +233,18 @@ function QuestionCard(props: RequestCardProps) {
   // A question left blank is left out; the SDK reads it as unanswered. No answers at all is what the machine resolves as a refusal.
   const submit = () => {
     const body: Record<string, string> = {};
+    const annotations: NonNullable<QuestionAnswers['annotations']> = {};
     questions.forEach((question, index) => {
       const value = values[index];
       if (value) body[question.question] = value;
+      const answer = answers[index] ?? EMPTY_ANSWER;
+      const notes = answer.note?.trim();
+      const preview = pickedPreview(question, answer);
+      if (notes || preview) {
+        annotations[question.question] = { ...(notes ? { notes } : {}), ...(preview ? { preview } : {}) };
+      }
     });
-    resolve.mutate({ answers: body });
+    resolve.mutate({ answers: body, ...(Object.keys(annotations).length > 0 ? { annotations } : {}) });
   };
   const dismiss = () => resolve.mutate({ answers: {} });
 
@@ -304,6 +321,27 @@ function QuestionCard(props: RequestCardProps) {
                 </p>
               ) : (
                 <p className="text-muted-foreground text-sm italic">No answer</p>
+              )}
+              {answers[at]?.note !== undefined ? (
+                <Textarea
+                  className="min-h-14"
+                  value={answers[at]?.note ?? ''}
+                  placeholder="Add a note for Claude"
+                  disabled={busy}
+                  onChange={(event) => update(at, (current) => ({ ...current, note: event.target.value }))}
+                />
+              ) : (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-10 self-start text-muted-foreground md:h-8"
+                  disabled={busy}
+                  onClick={() => update(at, (current) => ({ ...current, note: '' }))}
+                >
+                  <PlusIcon />
+                  Add note
+                </Button>
               )}
             </div>
           ))

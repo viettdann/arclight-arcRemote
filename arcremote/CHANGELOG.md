@@ -6,6 +6,7 @@
 
 - `GET /models` lists the models a session can pick, from the last Claude Code process or a one-off probe, and is kept in the database.
 - `priority=now` on a sent message cuts the running turn and runs the message next, as Enter does in the CLI: running tools move to the background first, and the turn is interrupted instead when background tasks are disabled or a permission request is open.
+- Answers to a question can carry `annotations`: a note per question and the preview of the picked option, passed on to Claude.
 
 ### Changed
 

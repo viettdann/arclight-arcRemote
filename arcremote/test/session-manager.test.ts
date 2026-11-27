@@ -7,6 +7,7 @@ import type {
   SDKMessage,
   SessionMessage,
 } from '@anthropic-ai/claude-agent-sdk';
+import { ResolveRequestBody } from '@arcremote/shared/api';
 import { getWebSession, insertWebSession, openDb } from '../src/db';
 import type { QueryFn } from '../src/session/live-session';
 import { SessionManager } from '../src/session/session-manager';
@@ -278,6 +279,29 @@ test('closeIdle waits for no subscriber, an idle state, no pending request and n
   await manager.closeAll();
   expect(manager.live(SID)).toBeNull();
   expect(getWebSession(db, SID)?.lastWriteMs).toBe(300);
+});
+
+test('answers with annotations reach the AskUserQuestion input', async () => {
+  const { manager, processes } = setup();
+  const live = await manager.ensureLive(DIR, SID, { create: { permissionMode: 'default' } });
+  const proc = processes[0] as FakeProcess;
+  const canUseTool = proc.options.canUseTool as CanUseTool;
+  const questions = [{ question: 'Which?', header: 'Pick', options: [{ label: 'A' }, { label: 'B' }] }];
+  const answer = canUseTool(
+    'AskUserQuestion',
+    { questions },
+    { signal: new AbortController().signal, toolUseID: 'toolu_q', requestId: 'req_q' },
+  );
+  const requestId = live.log
+    .since(0)
+    .flatMap((event) => (event.type === 'request' ? [event.request.requestId] : []))[0];
+  const annotations = { 'Which?': { notes: 'keep it small', preview: 'A preview' } };
+  live.resolveRequest(requestId ?? '', ResolveRequestBody.parse({ answers: { 'Which?': 'A' }, annotations }));
+  expect(await answer).toMatchObject({
+    behavior: 'allow',
+    updatedInput: { questions, answers: { 'Which?': 'A' }, annotations },
+  });
+  await manager.closeAll();
 });
 
 test('only the bypassPermissions variant of the canUseTool-shadowed warning is dropped', async () => {

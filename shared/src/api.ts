@@ -242,7 +242,13 @@ export const ApprovalDecision = z.object({
 });
 export type ApprovalDecision = z.infer<typeof ApprovalDecision>;
 /** Keyed by each question's `question` text; the value is the chosen labels joined by `, ` or the typed text. */
-export const QuestionAnswers = z.object({ answers: z.record(z.string(), z.string()) });
+export const QuestionAnswers = z.object({
+  answers: z.record(z.string(), z.string()),
+  /** Keyed like `answers`: the user's note and the preview of the picked option, passed to the SDK as is. */
+  annotations: z
+    .record(z.string(), z.object({ notes: z.string().optional(), preview: z.string().optional() }))
+    .optional(),
+});
 export type QuestionAnswers = z.infer<typeof QuestionAnswers>;
 export const ResolveRequestBody = z.union([ApprovalDecision, QuestionAnswers]);
 export type ResolveRequestBody = z.infer<typeof ResolveRequestBody>;
