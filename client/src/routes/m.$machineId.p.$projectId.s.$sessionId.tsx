@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { GitBranchIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { ApiError, errorMessage, listSessions, qk } from '@/api';
+import { ApiError, errorMessage, listProjects, listSessions, qk } from '@/api';
 import { Composer } from '@/components/chat/composer';
 import { RequestCard } from '@/components/chat/request-card';
 import { TasksPanel } from '@/components/chat/tasks-panel';
@@ -32,6 +32,8 @@ function SessionChat({ machineId, projectId, sessionId }: { machineId: string; p
     queryFn: () => listSessions(machineId, projectId),
   });
   const session = sessions.data?.find((entry) => entry.sessionId === sessionId);
+  const projects = useQuery({ queryKey: qk.projects(machineId), queryFn: () => listProjects(machineId) });
+  const projectPath = projects.data?.find((project) => project.id === projectId)?.path ?? null;
 
   // A list cached before the session existed (a fork made from the menu) would hide the input, so a miss is read once more.
   const unlisted = sessions.isSuccess && !session;
@@ -95,7 +97,13 @@ function SessionChat({ machineId, projectId, sessionId }: { machineId: string; p
         />
       ) : (
         <>
-          <Transcript state={state} connection={connection} loaded={loaded} commands={commands} />
+          <Transcript
+            state={state}
+            connection={connection}
+            loaded={loaded}
+            commands={commands}
+            projectPath={projectPath}
+          />
           {session && (hasTasks || requests.length > 0) ? (
             <div className="max-h-[35dvh] shrink-0 overflow-y-auto overscroll-contain px-3 pt-2">
               <div className="mx-auto flex w-full max-w-3xl min-w-0 flex-col gap-2">

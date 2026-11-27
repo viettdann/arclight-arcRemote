@@ -252,3 +252,35 @@ test('an advisor call is answered by the result block of its own assistant messa
   expect(state.advisorModel).toBe('claude-advisor-test');
   expect(state.items.map((item) => item.kind)).toEqual(['tool', 'tool']);
 });
+
+function editResult(toolUseResult: unknown, ids: string[] = ['toolu_e']): SessionState {
+  const event: LogEvent = {
+    seq: 1,
+    ...sdk({
+      type: 'user',
+      uuid: 'user-e',
+      parent_tool_use_id: null,
+      message: { role: 'user', content: ids.map((id) => ({ type: 'tool_result', tool_use_id: id, content: 'ok' })) },
+      tool_use_result: toolUseResult,
+    }),
+  } as LogEvent;
+  return reduceSession(initialSessionState, event);
+}
+
+test('an edit result keeps the CLI patch hunks for line numbers', () => {
+  const state = editResult({
+    structuredPatch: [{ oldStart: 90, oldLines: 2, newStart: 90, newLines: 2, lines: [' a', '-b', '+c'] }],
+  });
+  expect(state.toolResults.toolu_e?.patch).toEqual([{ oldStart: 90, newStart: 90, lines: [' a', '-b', '+c'] }]);
+});
+
+test('a malformed patch is dropped rather than numbered wrong', () => {
+  const state = editResult({ structuredPatch: [{ oldStart: 0, newStart: 1, lines: ['+x'] }] });
+  expect(state.toolResults.toolu_e?.patch).toBeUndefined();
+});
+
+test('a message answering two calls attaches its patch to neither', () => {
+  const state = editResult({ structuredPatch: [{ oldStart: 1, newStart: 1, lines: ['+x'] }] }, ['toolu_e', 'toolu_f']);
+  expect(state.toolResults.toolu_e?.patch).toBeUndefined();
+  expect(state.toolResults.toolu_f?.patch).toBeUndefined();
+});

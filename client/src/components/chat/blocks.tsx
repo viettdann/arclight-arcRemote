@@ -3,14 +3,19 @@ import {
   ArchiveIcon,
   BotIcon,
   BrainIcon,
+  FilePenLineIcon,
+  FileTextIcon,
+  GlobeIcon,
+  LinkIcon,
   ListTreeIcon,
   MessageCircleQuestionMarkIcon,
   MessagesSquareIcon,
+  SearchIcon,
   TerminalIcon,
   TriangleAlertIcon,
   WrenchIcon,
 } from 'lucide-react';
-import { memo, type ReactNode, useState } from 'react';
+import { createContext, memo, type ReactNode, use, useState } from 'react';
 import { type Components, Streamdown } from 'streamdown';
 import { Bubble, BubbleContent } from '@/components/ui/bubble';
 import {
@@ -35,6 +40,8 @@ import {
   TraceTitle,
 } from '@/components/ui/trace';
 import { useHighlightedCode } from '@/hooks/use-highlighted-code';
+import { type DiffLine, diffTextLines } from '@/lib/line-diff';
+import { cn } from '@/lib/utils';
 import {
   type ActivityEntry,
   activitySummary,
@@ -126,6 +133,35 @@ export function parseDraftInput(inputJson: string | undefined): unknown {
   }
 }
 
+// A tool named here has its whole input in the title line, so its details show only the output; a failed file edit shows its input.
+const TOOL_VERBS: Record<string, string> = {
+  Read: 'Read',
+  Edit: 'Edited',
+  MultiEdit: 'Edited',
+  Write: 'Wrote',
+  Grep: 'Searched',
+  Glob: 'Searched',
+  WebSearch: 'Searched web',
+  WebFetch: 'Fetched',
+  Skill: 'Skill',
+};
+
+const FILE_EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write']);
+
+// Past this many lines a diff is cut for display, like a tool output.
+const DIFF_LINE_LIMIT = 500;
+
+function toolIcon(name: string): ReactNode {
+  if (name === 'Read') return <FileTextIcon />;
+  if (FILE_EDIT_TOOLS.has(name)) return <FilePenLineIcon />;
+  if (name === 'Grep' || name === 'Glob') return <SearchIcon />;
+  if (name === 'WebSearch') return <GlobeIcon />;
+  if (name === 'WebFetch') return <LinkIcon />;
+  return <WrenchIcon />;
+}
+
+const PATH_KEYS = new Set(['file_path', 'path', 'notebook_path']);
+
 const SUMMARY_KEYS = [
   'file_path',
   'path',
@@ -139,11 +175,32 @@ const SUMMARY_KEYS = [
   'skill',
 ];
 
-function inputSummary(input: unknown): string {
+/** The folder of the project the transcript belongs to; file paths under it show relative to it. */
+export const ProjectPathContext = createContext<string | null>(null);
+
+function relativePath(path: string, root: string | null): string {
+  if (!root) return path;
+  const base = root.replace(/[\\/]+$/, '');
+  const next = path[base.length];
+  return path.startsWith(base) && (next === '/' || next === '\\') ? path.slice(base.length + 1) : path;
+}
+
+function useDisplayPath(): (path: string) => string {
+  const root = use(ProjectPathContext);
+  return (path) => relativePath(path, root);
+}
+
+function inputSummary(name: string, input: unknown, displayPath: (path: string) => string): string {
   if (!isObject(input)) return '';
+  if (name === 'Grep' || name === 'Glob') {
+    const pattern = str(input.pattern) ?? '';
+    const path = str(input.path);
+    const scope = path !== undefined ? displayPath(path) : name === 'Grep' ? str(input.glob) : undefined;
+    return scope ? `${pattern} in ${scope}` : pattern;
+  }
   for (const key of SUMMARY_KEYS) {
     const value = str(input[key]);
-    if (value) return value.split('\n', 1)[0] ?? '';
+    if (value) return PATH_KEYS.has(key) ? displayPath(value) : (value.split('\n', 1)[0] ?? '');
   }
   return '';
 }
@@ -323,21 +380,23 @@ function traceStatus(result: ToolResult | undefined, running: boolean): 'running
   return running ? 'running' : undefined;
 }
 
-function ToolDetails({ input, result, running }: Omit<ToolProps, 'name'>) {
-  const json = stringify(input);
+function ToolDetails({ input, result, running, showInput }: Omit<ToolProps, 'name'> & { showInput: boolean }) {
+  const json = showInput ? stringify(input) : '';
   return (
     <div className="flex min-w-0 flex-col gap-2 text-foreground">
-      <CodeBlock size="sm">
-        <CodeBlockHeader>
-          <CodeBlockTitle>Input</CodeBlockTitle>
-          <CodeBlockActions>
-            <CodeBlockCopyButton value={json} className={COPY_HIT_AREA} />
-          </CodeBlockActions>
-        </CodeBlockHeader>
-        <CodeBlockContent wrap className="max-h-64">
-          <HighlightedLines value={json} language={typeof input === 'string' ? 'text' : 'json'} />
-        </CodeBlockContent>
-      </CodeBlock>
+      {showInput ? (
+        <CodeBlock size="sm">
+          <CodeBlockHeader>
+            <CodeBlockTitle>Input</CodeBlockTitle>
+            <CodeBlockActions>
+              <CodeBlockCopyButton value={json} className={COPY_HIT_AREA} />
+            </CodeBlockActions>
+          </CodeBlockHeader>
+          <CodeBlockContent wrap className="max-h-64">
+            <HighlightedLines value={json} language={typeof input === 'string' ? 'text' : 'json'} />
+          </CodeBlockContent>
+        </CodeBlock>
+      ) : null}
       {result ? (
         <OutputBlock result={result} title={result.isError ? 'Error' : 'Output'} />
       ) : (
@@ -385,28 +444,236 @@ function TerminalBlock({ input, result, running }: Omit<ToolProps, 'name'>) {
   );
 }
 
-export const ToolBlock = memo(function ToolBlock({ name, input, result, running }: ToolProps) {
-  const terminal = name === 'Bash';
-  // A command's description says what it is for; the command itself is one click away.
-  const summary = (terminal && isObject(input) ? str(input.description) : undefined) ?? inputSummary(input);
+interface NumberedLine extends DiffLine {
+  oldNo?: number;
+  newNo?: number;
+}
+
+type EditLine = NumberedLine | { kind: 'gap' };
+
+/** The lines of a finished `Edit`, `MultiEdit` or `Write`: numbered from the CLI's patch when the result has one, otherwise diffed from the input. */
+function editLines(name: string, input: unknown, result: ToolResult): EditLine[] {
+  if (result.patch) {
+    return result.patch.flatMap((hunk, index) => {
+      const out: EditLine[] = index > 0 ? [{ kind: 'gap' }] : [];
+      let oldNo = hunk.oldStart;
+      let newNo = hunk.newStart;
+      for (const line of hunk.lines) {
+        const text = line.slice(1);
+        if (line.startsWith('+')) out.push({ kind: 'added', text, newNo: newNo++ });
+        else if (line.startsWith('-')) out.push({ kind: 'removed', text, oldNo: oldNo++ });
+        else if (!line.startsWith('\\')) out.push({ kind: 'same', text, oldNo: oldNo++, newNo: newNo++ });
+      }
+      return out;
+    });
+  }
+  if (!isObject(input)) return [];
+  if (name === 'Write') {
+    const content = str(input.content) ?? '';
+    return diffTextLines('', content).map((line, index) => ({ ...line, newNo: index + 1 }));
+  }
+  const edits = name === 'MultiEdit' && Array.isArray(input.edits) ? input.edits : [input];
+  return edits.flatMap((edit, index): EditLine[] => {
+    const before = isObject(edit) ? str(edit.old_string) : undefined;
+    const after = isObject(edit) ? str(edit.new_string) : undefined;
+    if (before === undefined || after === undefined) return [];
+    return [...(index > 0 ? [{ kind: 'gap' as const }] : []), ...diffTextLines(before, after)];
+  });
+}
+
+const DIFF_ROW_CLASS: Record<DiffLine['kind'], string> = {
+  same: '',
+  added: 'bg-emerald-500/15',
+  removed: 'bg-destructive/10',
+};
+
+const DIFF_MARK: Record<DiffLine['kind'], string> = { same: ' ', added: '+', removed: '−' };
+
+function DiffStats({ lines }: { lines: EditLine[] }) {
+  const added = lines.filter((line) => line.kind === 'added').length;
+  const removed = lines.filter((line) => line.kind === 'removed').length;
+  return (
+    <span className="shrink-0 font-mono text-xs tabular-nums">
+      {added > 0 ? <span className="text-emerald-600 dark:text-emerald-400">+{added}</span> : null}
+      {added > 0 && removed > 0 ? ' ' : null}
+      {removed > 0 ? <span className="text-destructive">−{removed}</span> : null}
+    </span>
+  );
+}
+
+function lineCount(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : undefined;
+}
+
+// Read output numbers every line `cat -n` style; anything after the file (a reminder) has no number.
+const READ_LINE_NUMBER = /^\s*(\d+)(?:\t|→)/gm;
+
+/** The lines a partial read returned, from the numbers on its output; while it runs, the lines it asked for. Empty for a whole-file read or output with no numbers. */
+function readRange(input: unknown, result: ToolResult | undefined): string {
+  if (!isObject(input)) return '';
+  const offset = lineCount(input.offset);
+  const limit = lineCount(input.limit);
+  if (offset === undefined && limit === undefined) return '';
+  if (!result) {
+    const first = offset ?? 1;
+    return limit === undefined ? `:${first}-` : `:${first}-${first + limit - 1}`;
+  }
+  const numbers = Array.from(resultParts(result.content).text.matchAll(READ_LINE_NUMBER), (match) => match[1]);
+  return numbers.length > 0 ? `:${numbers[0]}-${numbers[numbers.length - 1]}` : '';
+}
+
+function PathLabel({ path }: { path: string }) {
+  const slash = path.lastIndexOf('/');
+  return (
+    <span className="min-w-0 font-mono text-xs wrap-anywhere">
+      {slash >= 0 ? <span className="text-muted-foreground">{path.slice(0, slash + 1)}</span> : null}
+      <span className="text-foreground">{path.slice(slash + 1)}</span>
+    </span>
+  );
+}
+
+function EditDiff({ path, lines }: { path: string; lines: EditLine[] }) {
+  const shown = lines.slice(0, DIFF_LINE_LIMIT);
+  const hidden = lines.length - shown.length;
+  const numbered = shown.some((line) => line.kind !== 'gap' && (line.oldNo !== undefined || line.newNo !== undefined));
+  // Only the lines on screen are known, so the copy is the new side of those lines, not the whole file.
+  const excerpt = shown
+    .filter((line): line is NumberedLine => line.kind === 'same' || line.kind === 'added')
+    .map((line) => line.text)
+    .join('\n');
+  const slash = path.lastIndexOf('/');
+  return (
+    <CodeBlock size="sm" className="text-foreground">
+      <CodeBlockHeader className="flex-col items-stretch gap-0.5 border-b pb-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <CodeBlockTitle className="font-mono">
+            <FileTextIcon />
+            {path.slice(slash + 1)}
+          </CodeBlockTitle>
+          <CodeBlockActions>
+            <CodeBlockCopyButton value={excerpt} aria-label="Copy new lines" className={COPY_HIT_AREA} />
+          </CodeBlockActions>
+        </div>
+        {slash >= 0 ? <span className="font-mono text-muted-foreground text-xs wrap-anywhere">{path}</span> : null}
+      </CodeBlockHeader>
+      <div className="scrollbar-thin max-h-96 overflow-auto font-mono text-xs leading-relaxed">
+        <table className="w-full border-collapse">
+          <tbody>
+            {shown.map((line, index) =>
+              line.kind === 'gap' ? (
+                <tr key={index} className="text-muted-foreground">
+                  <td colSpan={numbered ? 4 : 2} className="py-0.5 text-center">
+                    ⋯
+                  </td>
+                </tr>
+              ) : (
+                <tr key={index} className={DIFF_ROW_CLASS[line.kind]}>
+                  {numbered ? (
+                    <>
+                      <td className="w-px select-none whitespace-nowrap px-2 text-right align-top text-muted-foreground tabular-nums max-sm:hidden">
+                        {line.oldNo ?? ''}
+                      </td>
+                      <td className="w-px select-none whitespace-nowrap px-2 text-right align-top text-muted-foreground tabular-nums">
+                        {line.kind === 'removed' ? <span className="sm:hidden">{line.oldNo}</span> : null}
+                        {line.newNo ?? ''}
+                      </td>
+                    </>
+                  ) : null}
+                  <td
+                    className={cn(
+                      'w-4 select-none pl-1 text-center align-top',
+                      line.kind === 'removed' ? 'text-destructive' : 'text-muted-foreground',
+                    )}
+                  >
+                    {DIFF_MARK[line.kind]}
+                  </td>
+                  <td className="whitespace-pre-wrap py-px pr-3 pl-1 wrap-anywhere">{line.text || '\n'}</td>
+                </tr>
+              ),
+            )}
+          </tbody>
+        </table>
+      </div>
+      {hidden > 0 ? (
+        <div className="border-t px-2.5 py-2 text-muted-foreground text-xs">
+          {hidden.toLocaleString()} more lines not shown.
+        </div>
+      ) : null}
+    </CodeBlock>
+  );
+}
+
+function FileEditBlock({ name, input, result, running }: ToolProps) {
+  const displayPath = useDisplayPath();
+  const path = displayPath(isObject(input) ? (str(input.file_path) ?? '') : '');
+  const lines = result && !result.isError ? editLines(name, input, result) : [];
+  const verb = TOOL_VERBS[name] ?? name;
+  const title = (
+    <TraceLine status={traceStatus(result, running)}>
+      <TraceIcon>{toolIcon(name)}</TraceIcon>
+      {/* An edit is what the turn leaves behind, so its row reads stronger than the commands around it. */}
+      <TraceTitle className={cn('flex items-baseline gap-2 whitespace-normal', !result?.isError && 'text-foreground')}>
+        <span className="shrink-0 font-medium">{verb}</span>
+        <PathLabel path={path} />
+        {lines.length > 0 ? <DiffStats lines={lines} /> : null}
+      </TraceTitle>
+    </TraceLine>
+  );
+  if (lines.length === 0 && result?.isError !== true) return <Trace>{title}</Trace>;
   return (
     <Trace>
       <TraceCollapsible>
-        <TraceCollapsibleTrigger className={TRIGGER_CLASS}>
-          <TraceLine status={traceStatus(result, running)}>
-            <TraceIcon>{terminal ? <TerminalIcon /> : <WrenchIcon />}</TraceIcon>
-            {/* An edit is what the turn leaves behind, so its row reads stronger than the commands around it. */}
-            <TraceTitle className={isEditTool(name) && !result?.isError ? 'text-foreground' : undefined}>
-              <span className="font-medium">{name}</span>
-              {summary !== '' ? ` ${summary}` : null}
-            </TraceTitle>
-          </TraceLine>
-        </TraceCollapsibleTrigger>
+        <TraceCollapsibleTrigger className={TRIGGER_CLASS}>{title}</TraceCollapsibleTrigger>
+        <TraceCollapsibleContent>
+          {lines.length > 0 ? (
+            <EditDiff path={path} lines={lines} />
+          ) : (
+            <ToolDetails input={input} result={result} running={running} showInput />
+          )}
+        </TraceCollapsibleContent>
+      </TraceCollapsible>
+    </Trace>
+  );
+}
+
+export const ToolBlock = memo(function ToolBlock({ name, input, result, running }: ToolProps) {
+  const displayPath = useDisplayPath();
+  if (FILE_EDIT_TOOLS.has(name)) return <FileEditBlock name={name} input={input} result={result} running={running} />;
+  const terminal = name === 'Bash';
+  const verb = TOOL_VERBS[name];
+  // A command's description says what it is for; the command itself is one click away.
+  const summary =
+    (terminal && isObject(input) ? str(input.description) : undefined) ?? inputSummary(name, input, displayPath);
+  const line = (
+    <TraceLine status={traceStatus(result, running)}>
+      <TraceIcon>{terminal ? <TerminalIcon /> : toolIcon(name)}</TraceIcon>
+      {/* A read has no details to expand, so its path wraps instead of losing the file name. */}
+      <TraceTitle
+        className={cn(
+          name === 'Read' && 'flex items-baseline gap-2 whitespace-normal',
+          isEditTool(name) && !result?.isError && 'text-foreground',
+        )}
+      >
+        <span className="shrink-0 font-medium">{verb ?? name}</span>
+        {name === 'Read' ? (
+          <PathLabel path={summary + readRange(input, result)} />
+        ) : summary !== '' ? (
+          ` ${summary}`
+        ) : null}
+      </TraceTitle>
+    </TraceLine>
+  );
+  // A read that did not fail says all it needs in its title line.
+  if (name === 'Read' && result?.isError !== true) return <Trace>{line}</Trace>;
+  return (
+    <Trace>
+      <TraceCollapsible>
+        <TraceCollapsibleTrigger className={TRIGGER_CLASS}>{line}</TraceCollapsibleTrigger>
         <TraceCollapsibleContent>
           {terminal ? (
             <TerminalBlock input={input} result={result} running={running} />
           ) : (
-            <ToolDetails input={input} result={result} running={running} />
+            <ToolDetails input={input} result={result} running={running} showInput={verb === undefined} />
           )}
         </TraceCollapsibleContent>
       </TraceCollapsible>

@@ -19,6 +19,7 @@ import {
   ErrorBlock,
   parseDraftInput,
   QuestionBlock,
+  ProjectPathContext,
   SubagentBlock,
   TextBlock,
   ThinkingBlock,
@@ -232,9 +233,11 @@ export interface TranscriptProps {
   loaded: boolean;
   /** Whether the composer has `/` commands to offer, which is what the empty-state hint may promise. */
   commands?: boolean;
+  /** The project folder; file paths under it show relative to it. */
+  projectPath?: string | null;
 }
 
-export function Transcript({ state, connection, loaded, commands = false }: TranscriptProps) {
+export function Transcript({ state, connection, loaded, commands = false, projectPath = null }: TranscriptProps) {
   const { items, drafts, toolResults } = state;
   const index = useMemo(() => indexItems(items), [items]);
   const draftIndex = useMemo(() => indexDrafts(drafts), [drafts]);
@@ -319,16 +322,18 @@ export function Transcript({ state, connection, loaded, commands = false }: Tran
       ) : empty ? (
         <PromptHint commands={commands} />
       ) : (
-        <MessageScrollerProvider autoScroll defaultScrollPosition="end">
-          <MessageScroller className="min-h-0 flex-1">
-            <MessageScrollerViewport>
-              <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-3 px-3 py-4">
-                {renderScope(MAIN, live, true)}
-              </MessageScrollerContent>
-            </MessageScrollerViewport>
-            <MessageScrollerButton className="size-10" />
-          </MessageScroller>
-        </MessageScrollerProvider>
+        <ProjectPathContext value={projectPath}>
+          <MessageScrollerProvider autoScroll defaultScrollPosition="end">
+            <MessageScroller className="min-h-0 flex-1">
+              <MessageScrollerViewport>
+                <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-3 px-3 py-4">
+                  {renderScope(MAIN, live, true)}
+                </MessageScrollerContent>
+              </MessageScrollerViewport>
+              <MessageScrollerButton className="size-10" />
+            </MessageScroller>
+          </MessageScrollerProvider>
+        </ProjectPathContext>
       )}
       {loaded && connection === 'reconnecting' ? (
         <div role="status" className="shrink-0 px-3 py-1.5 text-center text-muted-foreground text-xs">

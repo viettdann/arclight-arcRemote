@@ -33,9 +33,18 @@ export interface Draft {
   inputJson?: string;
 }
 
+/** One hunk of an `Edit` or `Write`, as the CLI's `structuredPatch` gives it: `lines` keep their ` `, `+` or `-` prefix. */
+export interface PatchHunk {
+  oldStart: number;
+  newStart: number;
+  lines: string[];
+}
+
 export interface ToolResult {
   content: unknown;
   isError: boolean;
+  /** Present only on a live result: the stored transcript the history is read from drops `tool_use_result`. */
+  patch?: PatchHunk[];
 }
 
 export interface BackgroundTask {
@@ -94,6 +103,25 @@ function str(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined;
 }
 
+function positive(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 ? value : undefined;
+}
+
+// `tool_use_result` is the CLI's own output object; a hunk missing a field or with a non-positive start is dropped rather than numbered wrong.
+function patchOf(toolUseResult: unknown): PatchHunk[] | undefined {
+  if (!isObject(toolUseResult) || !Array.isArray(toolUseResult.structuredPatch)) return undefined;
+  const hunks: PatchHunk[] = [];
+  for (const hunk of toolUseResult.structuredPatch) {
+    if (!isObject(hunk) || !Array.isArray(hunk.lines)) return undefined;
+    const oldStart = positive(hunk.oldStart);
+    const newStart = positive(hunk.newStart);
+    if (oldStart === undefined || newStart === undefined) return undefined;
+    if (!hunk.lines.every((line) => typeof line === 'string')) return undefined;
+    hunks.push({ oldStart, newStart, lines: hunk.lines as string[] });
+  }
+  return hunks.length > 0 ? hunks : undefined;
+}
+
 function scopeOf(parent: string | null): string {
   return parent ?? 'main';
 }
@@ -142,6 +170,7 @@ function reduceUser(state: SessionState, id: string, parent: string | null, mess
   if (typeof content === 'string') {
     text = content;
   } else if (Array.isArray(content)) {
+    const toolResultCount = content.filter((block) => isObject(block) && block.type === 'tool_result').length;
     const parts: string[] = [];
     for (const block of content) {
       if (!isObject(block)) continue;
@@ -155,7 +184,11 @@ function reduceUser(state: SessionState, id: string, parent: string | null, mess
         const toolUseId = str(block.tool_use_id);
         if (toolUseId === undefined) continue;
         if (toolResults === state.toolResults) toolResults = { ...toolResults };
-        toolResults[toolUseId] = { content: block.content ?? '', isError: block.is_error === true };
+        const result: ToolResult = { content: block.content ?? '', isError: block.is_error === true };
+        // `tool_use_result` belongs to the message, so it is only read when the message answers a single call.
+        const patch = toolResultCount === 1 ? patchOf(message.tool_use_result) : undefined;
+        if (patch) result.patch = patch;
+        toolResults[toolUseId] = result;
       }
     }
     text = parts.join('\n');
