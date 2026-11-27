@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { FolderOpenIcon, RefreshCwIcon, XIcon } from 'lucide-react';
 import { useState } from 'react';
-import { errorMessage, listMachines, listProjects, qk, removeProject } from '@/api';
+import { errorMessage, listProjects, qk, removeProject } from '@/api';
 import { FolderPicker } from '@/components/folder-picker';
 import { PageHeader } from '@/components/page-header';
 import {
@@ -17,6 +17,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
+import { Frame, FrameHeader, FramePanel } from '@/components/ui/frame';
 import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from '@/components/ui/toast';
 
@@ -31,8 +32,6 @@ function ProjectsPage() {
   const [picking, setPicking] = useState(false);
   const [removing, setRemoving] = useState<Project | null>(null);
 
-  const machines = useQuery({ queryKey: qk.machines, queryFn: listMachines });
-  const machine = machines.data?.find((entry) => entry.id === machineId);
   const projects = useQuery({ queryKey: qk.projects(machineId), queryFn: () => listProjects(machineId) });
 
   const remove = useMutation({
@@ -52,9 +51,9 @@ function ProjectsPage() {
 
   return (
     <>
-      <PageHeader title="Folders" subtitle={machine?.name ?? machineId} actions={openButton} />
+      <PageHeader title="Folders" />
 
-      <div className="mx-auto flex w-full min-w-0 max-w-2xl flex-col gap-3 p-4">
+      <div className="mx-auto flex w-full min-w-0 max-w-7xl flex-col gap-4 p-4 md:p-6">
         {projects.isPending ? (
           <div className="flex flex-col gap-2" role="status" aria-label="Loading folders">
             <Skeleton className="h-14 w-full" />
@@ -72,39 +71,54 @@ function ProjectsPage() {
             </Button>
           </div>
         ) : projects.data.length === 0 ? (
-          <div className="flex flex-col items-start gap-3 rounded-lg border p-4">
-            <div className="flex flex-col gap-1">
-              <h2 className="font-medium text-sm">No folders yet</h2>
-              <p className="text-muted-foreground text-sm">
-                Open a folder on this machine to see its Claude Code sessions and start a new one.
-              </p>
-            </div>
-            {openButton}
-          </div>
+          <Frame>
+            <FramePanel className="flex flex-col items-start gap-3 p-4">
+              <div className="flex flex-col gap-1">
+                <h1 className="font-semibold text-lg tracking-tight">No folders yet</h1>
+                <p className="text-muted-foreground text-sm">
+                  Open a folder on this machine to see its Claude Code sessions and start a new one.
+                </p>
+              </div>
+              {openButton}
+            </FramePanel>
+          </Frame>
         ) : (
-          <ul className="flex min-w-0 flex-col divide-y rounded-lg border">
-            {projects.data.map((project) => (
-              <li key={project.id} className="flex min-w-0 items-center gap-1 pr-1">
-                <Link
-                  to="/m/$machineId/p/$projectId/new"
-                  params={{ machineId, projectId: project.id }}
-                  className="flex min-h-14 min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-md px-3 py-2 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <span className="truncate font-medium text-sm">{project.name}</span>
-                  <span className="wrap-anywhere font-mono text-muted-foreground text-xs">{project.path}</span>
-                </Link>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="size-10 shrink-0"
-                  aria-label={`Remove ${project.name} from the list`}
-                  onClick={() => setRemoving(project)}
-                >
-                  <XIcon />
-                </Button>
-              </li>
-            ))}
-          </ul>
+          <Frame>
+            <FrameHeader className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <h1 className="font-semibold text-lg tracking-tight">Folders</h1>
+                <p className="truncate text-muted-foreground text-sm">
+                  {projects.data.length === 1 ? '1 folder' : `${projects.data.length} folders`}
+                </p>
+              </div>
+              {openButton}
+            </FrameHeader>
+            <FramePanel>
+              <ul className="flex min-w-0 flex-col divide-y">
+                {projects.data.map((project) => (
+                  <li key={project.id} className="flex min-w-0 items-center gap-1 pr-1">
+                    <Link
+                      to="/m/$machineId/p/$projectId/new"
+                      params={{ machineId, projectId: project.id }}
+                      className="flex min-h-14 min-w-0 flex-1 flex-col justify-center gap-0.5 px-4 py-2 outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                    >
+                      <span className="truncate font-medium text-sm">{project.name}</span>
+                      <span className="wrap-anywhere font-mono text-muted-foreground text-xs">{project.path}</span>
+                    </Link>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="size-10 shrink-0"
+                      aria-label={`Remove ${project.name} from the list`}
+                      onClick={() => setRemoving(project)}
+                    >
+                      <XIcon />
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </FramePanel>
+          </Frame>
         )}
       </div>
 

@@ -3,10 +3,9 @@ import { createFileRoute, Link, Outlet } from '@tanstack/react-router';
 import { LoaderCircleIcon, RefreshCwIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { errorMessage, listMachines, qk } from '@/api';
-import { AppSidebar } from '@/components/app-sidebar';
+import { AppShell } from '@/components/app-shell';
 import { PageHeader } from '@/components/page-header';
 import { Button, buttonVariants } from '@/components/ui/button';
-import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 
@@ -89,12 +88,7 @@ function MachineLayout() {
     );
   }
 
-  return (
-    <SidebarProvider>
-      <AppSidebar machineId={machineId} />
-      <SidebarInset className="min-w-0">{body}</SidebarInset>
-    </SidebarProvider>
-  );
+  return <AppShell machineId={machineId}>{body}</AppShell>;
 }
 
 function Notice({ title, text, children }: { title: string; text: string; children: ReactNode }) {

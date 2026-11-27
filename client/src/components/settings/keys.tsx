@@ -17,6 +17,7 @@ import { KEY_NAME_MAX } from '@/components/connect-machine';
 import { CopyButton, CopyField, installCommand } from '@/components/copy-field';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import { Frame, FrameHeader, FramePanel } from '@/components/ui/frame';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 
@@ -51,48 +52,50 @@ export function Keys() {
   });
 
   return (
-    <section className="flex min-w-0 flex-col gap-3">
-      <div className="flex flex-col gap-1">
-        <h2 className="font-medium text-base">API keys</h2>
-        <p className="text-muted-foreground text-sm">
-          A machine connects with a key. Create one, then run its install command on the machine.
-        </p>
-      </div>
+    <Frame>
+      <FrameHeader className="flex flex-col gap-3">
+        <div className="flex flex-col gap-1">
+          <h1 className="font-semibold text-lg tracking-tight">API keys</h1>
+          <p className="text-muted-foreground text-sm">
+            A machine connects with a key. Create one, then run its install command on the machine.
+          </p>
+        </div>
 
-      <form
-        className="flex min-w-0 flex-col gap-2 sm:flex-row"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (name.trim() !== '' && !create.isPending) create.mutate(name.trim());
-        }}
-      >
-        <Input
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          placeholder="Key name, for example “laptop”"
-          aria-label="Key name"
-          maxLength={KEY_NAME_MAX}
-          className="h-10 md:h-8"
-          disabled={create.isPending}
-        />
-        <Button type="submit" className="h-10 md:h-8" disabled={name.trim() === '' || create.isPending}>
-          {create.isPending ? <LoaderCircleIcon className="animate-spin" /> : null}
-          {create.isPending ? 'Creating…' : 'Create key'}
-        </Button>
-      </form>
-      {create.isError ? (
-        <p role="alert" className="break-words text-destructive text-sm">
-          {errorMessage(create.error)}
-        </p>
-      ) : null}
+        <form
+          className="flex min-w-0 flex-col gap-2 sm:flex-row"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (name.trim() !== '' && !create.isPending) create.mutate(name.trim());
+          }}
+        >
+          <Input
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            placeholder="Key name, for example “laptop”"
+            aria-label="Key name"
+            maxLength={KEY_NAME_MAX}
+            className="h-10 bg-background md:h-8"
+            disabled={create.isPending}
+          />
+          <Button type="submit" className="h-10 md:h-8" disabled={name.trim() === '' || create.isPending}>
+            {create.isPending ? <LoaderCircleIcon className="animate-spin" /> : null}
+            {create.isPending ? 'Creating…' : 'Create key'}
+          </Button>
+        </form>
+        {create.isError ? (
+          <p role="alert" className="break-words text-destructive text-sm">
+            {errorMessage(create.error)}
+          </p>
+        ) : null}
+      </FrameHeader>
 
       {keys.isPending ? (
-        <div className="flex flex-col gap-2" role="status" aria-label="Loading keys">
+        <FramePanel className="flex flex-col gap-2 p-3" role="status" aria-label="Loading keys">
           <Skeleton className="h-12 w-full" />
           <Skeleton className="h-12 w-full" />
-        </div>
+        </FramePanel>
       ) : keys.isError ? (
-        <div className="flex flex-col items-start gap-2">
+        <FramePanel className="flex flex-col items-start gap-2 p-3">
           <p role="alert" className="break-words text-destructive text-sm">
             {errorMessage(keys.error)}
           </p>
@@ -100,23 +103,25 @@ export function Keys() {
             <RefreshCwIcon />
             Try again
           </Button>
-        </div>
+        </FramePanel>
       ) : keys.data.length === 0 ? (
-        <p className="rounded-lg border p-3 text-muted-foreground text-sm">No keys yet.</p>
+        <FramePanel className="p-4 text-muted-foreground text-sm">No keys yet.</FramePanel>
       ) : (
-        <ul className="flex min-w-0 flex-col divide-y rounded-lg border">
-          {keys.data.map((key) => (
-            <KeyRow
-              key={key.id}
-              apiKey={key}
-              defaultOpen={key.id === createdId}
-              onDelete={() => {
-                remove.reset();
-                setDeleting(key);
-              }}
-            />
-          ))}
-        </ul>
+        <FramePanel>
+          <ul className="flex min-w-0 flex-col divide-y">
+            {keys.data.map((key) => (
+              <KeyRow
+                key={key.id}
+                apiKey={key}
+                defaultOpen={key.id === createdId}
+                onDelete={() => {
+                  remove.reset();
+                  setDeleting(key);
+                }}
+              />
+            ))}
+          </ul>
+        </FramePanel>
       )}
 
       <AlertDialog
@@ -154,13 +159,13 @@ export function Keys() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </section>
+    </Frame>
   );
 }
 
 function KeyRow({ apiKey, defaultOpen, onDelete }: { apiKey: ApiKeyInfo; defaultOpen: boolean; onDelete: () => void }) {
   return (
-    <li className="flex min-w-0 flex-col gap-2 p-3">
+    <li className="flex min-w-0 flex-col gap-2 px-4 py-3">
       <div className="flex min-w-0 items-center gap-2">
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="truncate font-medium text-sm">{apiKey.name}</span>

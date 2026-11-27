@@ -15,6 +15,7 @@ import {
   updateMachine,
 } from '@/api';
 import { OnlineDot } from '@/components/online-dot';
+import { FramePanel } from '@/components/ui/frame';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -122,21 +123,23 @@ export function MachineList() {
 
   return (
     <>
-      <ul className="flex min-w-0 flex-col divide-y rounded-lg border">
-        {(machines.data ?? []).map((machine) => (
-          <MachineRow
-            key={machine.id}
-            machine={machine}
-            updating={machine.id in updates}
-            updateError={updateErrors[machine.id] ?? null}
-            onUpdate={() => startUpdate(machine)}
-            onDelete={() => {
-              remove.reset();
-              setDeleting(machine);
-            }}
-          />
-        ))}
-      </ul>
+      <FramePanel>
+        <ul className="flex min-w-0 flex-col divide-y">
+          {(machines.data ?? []).map((machine) => (
+            <MachineRow
+              key={machine.id}
+              machine={machine}
+              updating={machine.id in updates}
+              updateError={updateErrors[machine.id] ?? null}
+              onUpdate={() => startUpdate(machine)}
+              onDelete={() => {
+                remove.reset();
+                setDeleting(machine);
+              }}
+            />
+          ))}
+        </ul>
+      </FramePanel>
 
       <AlertDialog
         open={deleting !== null}
@@ -226,7 +229,7 @@ function MachineRow({
     .join(' · ');
 
   return (
-    <li className="flex min-w-0 flex-col gap-2 p-3">
+    <li className="flex min-w-0 flex-col gap-2 px-4 py-3">
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
         <div className="flex min-w-0 flex-1 basis-56 items-center gap-3">
           <OnlineDot online={machine.online} />

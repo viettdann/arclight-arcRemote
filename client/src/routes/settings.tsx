@@ -1,8 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router';
-import { AppSidebar } from '@/components/app-sidebar';
+import { AppShell } from '@/components/app-shell';
 import { PageHeader } from '@/components/page-header';
 import { Keys } from '@/components/settings/keys';
-import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
 
 export const Route = createFileRoute('/settings')({
   component: SettingsPage,
@@ -10,14 +9,11 @@ export const Route = createFileRoute('/settings')({
 
 function SettingsPage() {
   return (
-    <SidebarProvider>
-      <AppSidebar />
-      <SidebarInset className="min-w-0">
-        <PageHeader title="Settings" />
-        <div className="mx-auto flex w-full min-w-0 max-w-2xl flex-col gap-10 p-4 pb-10">
-          <Keys />
-        </div>
-      </SidebarInset>
-    </SidebarProvider>
+    <AppShell>
+      <PageHeader title="Settings" />
+      <div className="mx-auto flex w-full min-w-0 max-w-7xl flex-col gap-10 p-4 pb-10 md:p-6">
+        <Keys />
+      </div>
+    </AppShell>
   );
 }

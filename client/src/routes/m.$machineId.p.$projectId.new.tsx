@@ -29,7 +29,7 @@ function NewSessionPage() {
 
   return (
     // A fixed height, not `flex-1`: the layout around the outlet grows with its content, and the transcript must scroll inside.
-    <div className="flex h-dvh min-w-0 flex-col">
+    <div className="flex h-[calc(100dvh-var(--app-bar-height))] min-w-0 flex-col">
       <PageHeader title={projectMissing ? 'Not found' : 'New session'} />
       {projectMissing ? (
         <ChatNotFound

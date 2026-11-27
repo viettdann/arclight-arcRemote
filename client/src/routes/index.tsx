@@ -6,6 +6,7 @@ import { errorMessage, listMachines, qk } from '@/api';
 import { ConnectMachine } from '@/components/connect-machine';
 import { MachineList } from '@/components/machine-list';
 import { Button, buttonVariants } from '@/components/ui/button';
+import { Frame, FrameHeader } from '@/components/ui/frame';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
@@ -24,7 +25,7 @@ function HomePage() {
 
   return (
     <div className="flex min-h-svh flex-col">
-      <header className="sticky top-0 z-10 flex min-h-14 shrink-0 items-center gap-2 border-b bg-background px-4 pt-[env(safe-area-inset-top)]">
+      <header className="sticky top-0 z-10 flex h-(--app-bar-height) shrink-0 items-center gap-2 border-b bg-background px-4 pt-[env(safe-area-inset-top)]">
         <span className="font-semibold text-sm">arcRemote</span>
         <Link
           to="/settings"
@@ -35,7 +36,7 @@ function HomePage() {
         </Link>
       </header>
 
-      <main className="mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-4 px-4 py-6 md:py-10">
+      <main className="mx-auto flex w-full min-w-0 max-w-7xl flex-col gap-4 p-4 md:p-6">
         {list === undefined && machines.isError ? (
           <div className="flex flex-col items-start gap-2">
             <h1 className="font-semibold text-lg">Could not load machines</h1>
@@ -68,10 +69,10 @@ function HomePage() {
             <ConnectMachine />
           </div>
         ) : (
-          <>
-            <div className="flex min-w-0 flex-wrap items-end justify-between gap-x-4 gap-y-2">
+          <Frame>
+            <FrameHeader className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
               <div className="flex flex-col gap-0.5">
-                <h1 className="font-semibold text-lg">Machines</h1>
+                <h1 className="font-semibold text-lg tracking-tight">Machines</h1>
                 <p className="text-muted-foreground text-sm tabular-nums">
                   {online} of {list.length} online
                 </p>
@@ -80,9 +81,9 @@ function HomePage() {
                 <PlusIcon />
                 Add machine
               </Button>
-            </div>
+            </FrameHeader>
             <MachineList />
-          </>
+          </Frame>
         )}
       </main>
 

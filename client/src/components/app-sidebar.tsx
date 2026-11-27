@@ -1,4 +1,4 @@
-import type { MachineInfo, Project, SessionSummary } from '@arcremote/shared/api';
+import type { Project, SessionSummary } from '@arcremote/shared/api';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { ChevronsUpDownIcon, FolderIcon, FolderOpenIcon, MonitorIcon, PlusIcon, SettingsIcon } from 'lucide-react';
@@ -49,28 +49,21 @@ const ROW_ACTIONS_ROOM_CLASS =
 const ROW_ACTIONS_CLASS =
   'absolute top-1/2 right-0.5 -translate-y-1/2 text-muted-foreground group-hover/menu-sub-item:opacity-100 group-focus-within/menu-sub-item:opacity-100 data-popup-open:opacity-100 [@media(hover:hover)]:opacity-0';
 
-/** Without a `machineId` (the Settings page) the sidebar is the machine switcher and the Settings link only. */
-export function AppSidebar({ machineId }: { machineId?: string }) {
+export function AppSidebar({ machineId }: { machineId: string }) {
   const { setOpenMobile } = useSidebar();
   const closeMobile = () => setOpenMobile(false);
   const machines = useQuery({ queryKey: qk.machines, queryFn: listMachines });
-  const machine = machineId === undefined ? undefined : machines.data?.find((entry) => entry.id === machineId);
+  const machine = machines.data?.find((entry) => entry.id === machineId);
 
   return (
-    <Sidebar>
-      <SidebarHeader className="min-h-14 justify-center border-b py-0 pt-[env(safe-area-inset-top)]">
-        <MachineSwitcher
-          machineId={machineId}
-          machines={machines.data}
-          loading={machines.isPending}
-          error={machines.isError && !machines.data ? errorMessage(machines.error) : null}
-          onRetry={() => machines.refetch()}
-          onNavigate={closeMobile}
-        />
+    <Sidebar className="md:top-(--app-bar-height) md:h-[calc(100svh-var(--app-bar-height))]">
+      {/* From `md` up the switcher is in the app bar. */}
+      <SidebarHeader className="min-h-14 justify-center border-b py-0 pt-[env(safe-area-inset-top)] md:hidden">
+        <MachineSwitcher machineId={machineId} />
       </SidebarHeader>
 
-      <SidebarContent>
-        {machineId === undefined ? null : machine?.online ? (
+      <SidebarContent className="px-2">
+        {machine?.online ? (
           <ProjectTree machineId={machineId} onNavigate={closeMobile} />
         ) : machine ? (
           <p className="p-4 text-muted-foreground text-sm">
@@ -81,7 +74,7 @@ export function AppSidebar({ machineId }: { machineId?: string }) {
         ) : null}
       </SidebarContent>
 
-      <SidebarFooter className="border-t">
+      <SidebarFooter className="px-4">
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton
@@ -98,32 +91,23 @@ export function AppSidebar({ machineId }: { machineId?: string }) {
   );
 }
 
-function MachineSwitcher({
-  machineId,
-  machines,
-  loading,
-  error,
-  onRetry,
-  onNavigate,
-}: {
-  machineId: string | undefined;
-  machines: MachineInfo[] | undefined;
-  loading: boolean;
-  error: string | null;
-  onRetry: () => void;
-  onNavigate: () => void;
-}) {
+/** Without a `machineId` (the Settings page) it offers the machines to go to. */
+export function MachineSwitcher({ machineId }: { machineId: string | undefined }) {
   const navigate = useNavigate();
+  const { setOpenMobile } = useSidebar();
+  const onNavigate = () => setOpenMobile(false);
+  const query = useQuery({ queryKey: qk.machines, queryFn: listMachines });
+  const machines = query.data;
   const current = machines?.find((entry) => entry.id === machineId);
 
-  if (loading) return <SidebarMenuSkeleton className="h-10" showIcon />;
-  if (error !== null) {
+  if (query.isPending) return <SidebarMenuSkeleton className="h-10 w-40 md:h-8" showIcon />;
+  if (query.isError && !machines) {
     return (
-      <div className="flex flex-col items-start gap-2 p-2">
-        <p role="alert" className="break-words text-destructive text-sm">
-          {error}
+      <div className="flex min-w-0 items-center gap-2 px-2">
+        <p role="alert" className="min-w-0 truncate text-destructive text-sm">
+          {errorMessage(query.error)}
         </p>
-        <Button variant="outline" className="h-10 md:h-8" onClick={onRetry}>
+        <Button variant="outline" className="h-10 md:h-8" onClick={() => query.refetch()}>
           Retry
         </Button>
       </div>
@@ -142,7 +126,7 @@ function MachineSwitcher({
     <SidebarMenu>
       <SidebarMenuItem>
         <DropdownMenu>
-          <DropdownMenuTrigger render={<SidebarMenuButton className="h-10" aria-label={switcherLabel} />}>
+          <DropdownMenuTrigger render={<SidebarMenuButton className="h-10 md:h-8" aria-label={switcherLabel} />}>
             {current ? <OnlineDot online={current.online} /> : null}
             <span className="min-w-0 truncate font-medium">{label}</span>
             <span className="shrink-0 text-muted-foreground text-xs">
