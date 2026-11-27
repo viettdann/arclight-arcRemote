@@ -97,7 +97,7 @@ function SessionChat({ machineId, projectId, sessionId }: { machineId: string; p
         <>
           <Transcript state={state} connection={connection} loaded={loaded} commands={commands} />
           {session && (hasTasks || requests.length > 0) ? (
-            <div className="max-h-[50dvh] shrink-0 overflow-y-auto overscroll-contain px-3 pt-2">
+            <div className="max-h-[35dvh] shrink-0 overflow-y-auto overscroll-contain px-3 pt-2">
               <div className="mx-auto flex w-full max-w-3xl min-w-0 flex-col gap-2">
                 <TasksPanel machineId={machineId} projectId={projectId} sessionId={sessionId} tasks={state.tasks} />
                 {requests.map((request) => (

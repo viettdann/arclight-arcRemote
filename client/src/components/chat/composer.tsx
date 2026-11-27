@@ -261,7 +261,7 @@ function SuggestionList({
       id={id}
       role="listbox"
       aria-label={label}
-      className="absolute inset-x-0 bottom-full z-20 mb-2 max-h-60 overflow-y-auto overscroll-contain rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10"
+      className="absolute inset-x-0 bottom-full z-20 mb-2 max-h-[min(15rem,35dvh)] overflow-y-auto overscroll-contain rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10"
     >
       {items.map((item, index) => (
         <button
@@ -882,7 +882,7 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
                   }
                 >
                   {mode === 'bypassPermissions' ? <ZapIcon /> : <ShieldCheckIcon />}
-                  <span className="min-w-0 truncate">{MODE_LABELS[mode]}</span>
+                  <span className="min-w-0 truncate max-sm:hidden">{MODE_LABELS[mode]}</span>
                   <ChevronDownIcon />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent side="top" align="start" className="w-64">

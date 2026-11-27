@@ -88,7 +88,7 @@ export function FolderPicker({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="max-h-[calc(100svh-2rem)] overflow-y-auto sm:max-w-md" showCloseButton={false}>
+      <DialogContent className="sm:max-w-md" showCloseButton={false}>
         <DialogHeader className="min-w-0">
           <DialogTitle>Open a folder</DialogTitle>
           <DialogDescription>Pick the folder Claude Code works in on this machine.</DialogDescription>
@@ -120,7 +120,7 @@ export function FolderPicker({
             </Breadcrumb>
           ) : null}
 
-          <div className="h-[45svh] min-w-0 overflow-y-auto rounded-lg border p-1">
+          <div className="h-[45dvh] min-w-0 overflow-y-auto rounded-lg border p-1">
             {dirs.isPending ? (
               <div className="flex flex-col gap-2 p-1" role="status" aria-label="Loading folders">
                 <Skeleton className="h-8 w-2/3" />
