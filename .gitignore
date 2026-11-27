@@ -2,4 +2,9 @@ node_modules
 dist
 .release
 data
+compose.yaml
 .env
+.env.*
+!*.example
+.tanstack
+.claude/settings.local.json

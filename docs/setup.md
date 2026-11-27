@@ -14,13 +14,10 @@ Development setup, environment variables, production deployment and machine inst
 bun install
 ```
 
-Create `.env` in the repository root; all three processes read it:
+Copy `.env.example` to `.env` in the repository root; all three processes read it:
 
 ```sh
-APP_PUBLIC_URL=http://localhost:5173
-ARCREMOTE_SERVER_URL=http://127.0.0.1:3000
-ARCREMOTE_SERVER_KEY=
-ARCREMOTE_DATA_DIR=./data/arcremote
+cp .env.example .env
 ```
 
 `ARCREMOTE_SERVER_KEY` comes from the app: start the server and client first, open Settings, create a key, paste it into `.env`, then start arcremote.
@@ -68,12 +65,30 @@ Source runs read the repository's `.env` (`bun --env-file=../.env`). An installe
 
 ## Production
 
-Build the image; it contains the server, the built client and the arcremote release for all three targets:
+The image builds from the repo at `ARCREMOTE_REPO_URL`, not the local tree, so unpushed changes never reach it:
+
+- Server and client come from the head of `develop`.
+- arcremote for all three targets comes from the highest `arcremote-vX.Y.Z` tag and is served from `/app/releases`. The build fails without such a tag. The tag lookup reruns only when `develop` gets a new commit, so push a release tag with its bump commit: `git push origin develop arcremote-vX.Y.Z`.
+
+Copy `compose.example.yaml` to `compose.yaml` and `.env.docker.example` to `.env.docker`, fill in `.env.docker`, then:
 
 ```sh
-docker build -t arcremote .
-docker run -p 3000:3000 -v arcremote-data:/app/data -e APP_PUBLIC_URL=https://remote.example.com arcremote
+docker compose --env-file .env.docker up -d --build
 ```
+
+The compose file routes the domain through Traefik: browser routes go through `TRAEFIK_AUTH_MIDDLEWARE`, the machine routes listed below bypass it. A plain build takes `docker build --build-arg ARCREMOTE_REPO_URL=<url> .`.
+
+### Passkey login with Pocket ID
+
+The `pocketid` profile adds Pocket ID (passkeys, at `ID_DOMAIN`) and TinyAuth (forwardAuth middleware `arcremote-tinyauth@docker`, at `AUTH_DOMAIN`, 30-day cookie on the parent domain). `APP_DOMAIN`, `ID_DOMAIN` and `AUTH_DOMAIN` must share that parent domain.
+
+1. Set `ID_DOMAIN`, `AUTH_DOMAIN`, `TRUSTED_PROXIES` and `POCKET_ID_ENCRYPTION_KEY` (`openssl rand -base64 32`) in `.env.docker`, then `docker compose --env-file .env.docker --profile pocketid up -d pocket-id`.
+2. Open `https://<ID_DOMAIN>/setup`, create the admin and register a passkey.
+3. Under Administration → OIDC Clients, add a client with callback `https://<AUTH_DOMAIN>/api/oauth/callback/pocketid`; copy its Client ID and Client Secret into `TINYAUTH_CLIENT_ID` and `TINYAUTH_CLIENT_SECRET`.
+4. Under Administration → User Groups, create a group with your account; in the client's Access tab pick Selected user groups and tick it. A new client lets no one in.
+5. `docker compose --env-file .env.docker --profile pocketid up -d --build`.
+
+Basic auth instead: define a `basicAuth` middleware in the Traefik dynamic config and set `TRAEFIK_AUTH_MIDDLEWARE` to it (for example `basic-auth@file`); leave out the profile. Mobile browsers re-prompt on every 401 from background requests, so passkeys work better on a phone.
 
 Without Docker:
 

@@ -1,0 +1,123 @@
+name: arcremote
+
+services:
+  app:
+    build:
+      context: .
+      target: app
+      provenance: false
+      sbom: false
+      args:
+        ARCREMOTE_REPO_URL: ${ARCREMOTE_REPO_URL:?ARCREMOTE_REPO_URL is required}
+    image: arcremote
+    container_name: arcremote
+    restart: unless-stopped
+    # The bun image has no curl.
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "bun",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    environment:
+      APP_PUBLIC_URL: https://${APP_DOMAIN:?APP_DOMAIN is required}
+    volumes:
+      - arcremote-data:/app/data
+    networks:
+      - traefik
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=${TRAEFIK_NETWORK:-traefik}
+      - traefik.http.services.arcremote.loadbalancer.server.port=3000
+      # Browser routes: the server has no login, so this middleware is the only auth.
+      - traefik.http.routers.arcremote.rule=Host(`${APP_DOMAIN}`)
+      - traefik.http.routers.arcremote.entrypoints=websecure
+      - traefik.http.routers.arcremote.tls.certresolver=${TRAEFIK_CERTRESOLVER:-letsencrypt}
+      - traefik.http.routers.arcremote.middlewares=${TRAEFIK_AUTH_MIDDLEWARE:?TRAEFIK_AUTH_MIDDLEWARE is required}
+      # Machine routes: API key or public, never behind the browser login.
+      - traefik.http.routers.arcremote-machine.rule=Host(`${APP_DOMAIN}`) && (Path(`/arcremote/tunnel`) || Path(`/install.sh`) || Path(`/arcremote/manifest.json`) || PathPrefix(`/arcremote/download/`) || Path(`/api/health`))
+      - traefik.http.routers.arcremote-machine.priority=1000
+      - traefik.http.routers.arcremote-machine.entrypoints=websecure
+      - traefik.http.routers.arcremote-machine.tls.certresolver=${TRAEFIK_CERTRESOLVER:-letsencrypt}
+
+  # Profile pocketid: passkey login through the arcremote-tinyauth@docker middleware.
+  pocket-id:
+    profiles: [pocketid]
+    image: ghcr.io/pocket-id/pocket-id:v2.19.2
+    container_name: arcremote-pocket-id
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      # Passkeys bind to this domain.
+      APP_URL: https://${ID_DOMAIN:-}
+      ENCRYPTION_KEY: ${POCKET_ID_ENCRYPTION_KEY:-}
+      TRUST_PROXY: ${TRUSTED_PROXIES:-}
+      ANALYTICS_DISABLED: "true"
+    volumes:
+      - arcremote-pocket-id:/app/data
+    networks:
+      - traefik
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=${TRAEFIK_NETWORK:-traefik}
+      - traefik.http.services.arcremote-pocket-id.loadbalancer.server.port=1411
+      - traefik.http.routers.arcremote-pocket-id.rule=Host(`${ID_DOMAIN:-}`)
+      - traefik.http.routers.arcremote-pocket-id.entrypoints=websecure
+      - traefik.http.routers.arcremote-pocket-id.tls.certresolver=${TRAEFIK_CERTRESOLVER:-letsencrypt}
+
+  tinyauth:
+    profiles: [pocketid]
+    image: ghcr.io/tinyauthapp/tinyauth:v5.2.0
+    container_name: arcremote-tinyauth
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    depends_on: [pocket-id]
+    # Reaches Pocket ID through the host's Traefik, avoiding hairpin NAT.
+    extra_hosts: ["${ID_DOMAIN:-id.invalid}:host-gateway"]
+    environment:
+      TINYAUTH_APPURL: https://${AUTH_DOMAIN:-}
+      TINYAUTH_LABELPROVIDER: none
+      TINYAUTH_ANALYTICS_ENABLED: "false"
+      TINYAUTH_AUTH_SECURECOOKIE: "true"
+      TINYAUTH_AUTH_SESSIONEXPIRY: "2592000"
+      TINYAUTH_AUTH_TRUSTEDPROXIES: ${TRUSTED_PROXIES:-}
+      TINYAUTH_OAUTH_AUTOREDIRECT: pocketid
+      TINYAUTH_OAUTH_PROVIDERS_POCKETID_NAME: Pocket ID
+      TINYAUTH_OAUTH_PROVIDERS_POCKETID_CLIENTID: ${TINYAUTH_CLIENT_ID:-}
+      TINYAUTH_OAUTH_PROVIDERS_POCKETID_CLIENTSECRET: ${TINYAUTH_CLIENT_SECRET:-}
+      TINYAUTH_OAUTH_PROVIDERS_POCKETID_AUTHURL: https://${ID_DOMAIN:-}/authorize
+      TINYAUTH_OAUTH_PROVIDERS_POCKETID_TOKENURL: https://${ID_DOMAIN:-}/api/oidc/token
+      TINYAUTH_OAUTH_PROVIDERS_POCKETID_USERINFOURL: https://${ID_DOMAIN:-}/api/oidc/userinfo
+      TINYAUTH_OAUTH_PROVIDERS_POCKETID_REDIRECTURL: https://${AUTH_DOMAIN:-}/api/oauth/callback/pocketid
+      TINYAUTH_OAUTH_PROVIDERS_POCKETID_SCOPES: openid email profile groups
+    volumes:
+      - arcremote-tinyauth:/data
+    networks:
+      - traefik
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=${TRAEFIK_NETWORK:-traefik}
+      - traefik.http.services.arcremote-tinyauth.loadbalancer.server.port=3000
+      - traefik.http.routers.arcremote-tinyauth.rule=Host(`${AUTH_DOMAIN:-}`)
+      - traefik.http.routers.arcremote-tinyauth.entrypoints=websecure
+      - traefik.http.routers.arcremote-tinyauth.tls.certresolver=${TRAEFIK_CERTRESOLVER:-letsencrypt}
+      - traefik.http.middlewares.arcremote-tinyauth.forwardauth.address=http://arcremote-tinyauth:3000/api/auth/traefik
+
+networks:
+  traefik:
+    name: ${TRAEFIK_NETWORK:-traefik}
+    external: true
+
+volumes:
+  arcremote-data:
+    name: arcremote-data
+  arcremote-pocket-id:
+    name: arcremote-pocket-id
+  arcremote-tinyauth:
+    name: arcremote-tinyauth
