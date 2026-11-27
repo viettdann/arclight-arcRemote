@@ -54,3 +54,4 @@
 
 - A comment states only what code can't (an invariant, a constraint, a gotcha, a shortcut's ceiling) on one physical line. No multi-line blocks, banners or module-header prose.
 - Docs are imperative: what to do, not why it was chosen or what it replaced. No Rationale, Background or Alternatives sections.
+- Reader docs (README, setup guides) may add a short clause of context when it helps the reader act: a warning, a consequence, a tip. Cut anything that only narrates internals or history.

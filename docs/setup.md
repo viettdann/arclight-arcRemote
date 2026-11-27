@@ -1,7 +1,5 @@
 # arcRemote setup
 
-Development setup, environment variables, production deployment and machine install.
-
 ## Requirements
 
 - [Bun](https://bun.sh) 1.4.5
@@ -65,10 +63,12 @@ Source runs read the repository's `.env` (`bun --env-file=../.env`). An installe
 
 ## Production
 
-The image builds from the repo at `ARCREMOTE_REPO_URL`, not the local tree, so unpushed changes never reach it:
+CI publishes the image to `ghcr.io/viettdann/arclight-arcremote`: `develop` on each push to `develop`, `arcremote-vX.Y.Z` and `release` on each release tag.
 
-- Server and client come from the head of `develop`.
-- arcremote for all three targets comes from the highest `arcremote-vX.Y.Z` tag and is served from `/app/releases`. The build fails without such a tag. The tag lookup reruns only when `develop` gets a new commit, so push a release tag with its bump commit: `git push origin develop arcremote-vX.Y.Z`.
+The image builds from the repo at `ARCREMOTE_REPO_URL` and the ref `ARCREMOTE_REF` (default `develop`), not the local tree, so unpushed changes never reach it:
+
+- Server and client come from `ARCREMOTE_REF`.
+- arcremote for all three targets comes from `ARCREMOTE_REF` when it is an `arcremote-vX.Y.Z` tag, otherwise from the highest such tag, and is served from `/app/releases`. The build fails without such a tag. Push a release tag with its bump commit: `git push origin develop arcremote-vX.Y.Z`.
 
 Copy `compose.example.yaml` to `compose.yaml` and `.env.docker.example` to `.env.docker`, fill in `.env.docker`, then:
 
@@ -76,7 +76,7 @@ Copy `compose.example.yaml` to `compose.yaml` and `.env.docker.example` to `.env
 docker compose --env-file .env.docker up -d --build
 ```
 
-The compose file routes the domain through Traefik: browser routes go through `TRAEFIK_AUTH_MIDDLEWARE`, the machine routes listed below bypass it. A plain build takes `docker build --build-arg ARCREMOTE_REPO_URL=<url> .`.
+The compose file routes the domain through Traefik: browser routes go through `TRAEFIK_AUTH_MIDDLEWARE`, the machine routes listed below bypass it. A plain build takes `docker build --build-arg ARCREMOTE_REPO_URL=<url> [--build-arg ARCREMOTE_REF=<ref>] .`.
 
 ### Passkey login with Pocket ID
 
@@ -100,7 +100,7 @@ APP_PUBLIC_URL=https://remote.example.com ARCREMOTE_RELEASES_DIR=./dist bun serv
 
 ### What the reverse proxy must let through
 
-Browser routes need your proxy's authentication. These paths are reached by machines and by `curl`; they authenticate with the API key or are public downloads, so the proxy must pass them without a browser login:
+Browser routes need your proxy's authentication. Machines and `curl` reach these paths with the API key or as public downloads, so pass them without a browser login:
 
 | Path | Used by |
 | --- | --- |
@@ -112,7 +112,7 @@ Browser routes need your proxy's authentication. These paths are reached by mach
 
 The proxy must allow WebSocket upgrades on `/arcremote/tunnel` and must not buffer or time out `/api/machines/*/events` (server-sent events).
 
-The proxy must also pass the original `Host` header (nginx: `proxy_set_header Host $host;`). Browser routes answer only for the host of `APP_PUBLIC_URL` (and `localhost`), with 421 `host_not_allowed` otherwise, and refuse writes whose `Origin` is another site. Only a short list of request headers is forwarded to a machine, so nothing the proxy adds to identify the user reaches it.
+The proxy must also pass the original `Host` header (nginx: `proxy_set_header Host $host;`). Browser routes answer only for the host of `APP_PUBLIC_URL` (and `localhost`), with 421 `host_not_allowed` otherwise.
 
 ## Installing a machine
 
