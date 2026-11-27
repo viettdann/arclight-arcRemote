@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.0
+
+### Added
+
+- `GET /dirs/search?root=&q=` finds folders under `root` whose path fuzzily matches `q`, using ripgrep and the `@` mention ranking; hidden folders are skipped and the walk stops at depth 8 or after 8 seconds.
+
+### Changed
+
+- `GET /dirs` and `POST /projects` accept a path starting with `~`.
+
 ## 1.1.0
 
 ### Added

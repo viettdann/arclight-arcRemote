@@ -1,5 +1,4 @@
 import { stat } from 'node:fs/promises';
-import { isAbsolute, resolve } from 'node:path';
 import {
   GIT_LOG_DEFAULT_LIMIT,
   GIT_LOG_MAX_LIMIT,
@@ -13,7 +12,8 @@ import { type Context, Hono } from 'hono';
 import type { AppDeps } from '../app';
 import { deleteProject, getProject, listProjects, openProject } from '../db';
 import { GitError, gitBranches, gitCommit, gitDiff, gitLog, gitStatus } from '../git';
-import { listProjectFiles, RipgrepUnavailableError } from '../mentions';
+import { listProjectFiles, RipgrepUnavailableError } from '../ripgrep';
+import { resolveUserPath } from '../user-path';
 
 function fail(c: Context, status: 400 | 404 | 409 | 501, code: string, message: string): Response {
   return c.json({ code, message }, status);
@@ -32,9 +32,8 @@ export function projectRoutes(deps: AppDeps): Hono {
   app.post('/projects', async (c) => {
     const body = OpenProjectRequest.safeParse(await c.req.json().catch(() => undefined));
     if (!body.success) return fail(c, 400, 'invalid_request', 'A folder path is required.');
-    if (!isAbsolute(body.data.path))
-      return fail(c, 400, 'not_a_directory', 'The path must be an absolute folder path.');
-    const path = resolve(body.data.path);
+    const path = resolveUserPath(body.data.path);
+    if (path === null) return fail(c, 400, 'not_a_directory', 'The path must be absolute or start with ~.');
     const info = await stat(path).catch(() => null);
     if (!info?.isDirectory()) return fail(c, 400, 'not_a_directory', `${path} is not an existing folder.`);
     return c.json(openProject(db, path));

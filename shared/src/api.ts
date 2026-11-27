@@ -17,6 +17,7 @@ export const ROUTES = {
   machine: {
     status: '/status',
     dirs: '/dirs',
+    dirSearch: '/dirs/search',
     models: '/models',
     update: '/update',
     projects: '/projects',
@@ -254,18 +255,25 @@ export const ResolveRequestBody = z.union([ApprovalDecision, QuestionAnswers]);
 export type ResolveRequestBody = z.infer<typeof ResolveRequestBody>;
 
 const FileMatchRangeSchema = z.object({ start: z.number(), end: z.number() });
+const FileMentionMatchSchema = z.object({
+  name: z.string(),
+  path: z.string(),
+  nameMatches: z.array(FileMatchRangeSchema),
+  dirMatches: z.array(FileMatchRangeSchema),
+});
 export const MentionsResponse = z.object({
-  matches: z.array(
-    z.object({
-      name: z.string(),
-      path: z.string(),
-      nameMatches: z.array(FileMatchRangeSchema),
-      dirMatches: z.array(FileMatchRangeSchema),
-    }),
-  ),
+  matches: z.array(FileMentionMatchSchema),
   truncated: z.boolean(),
 });
 export type MentionsResponse = z.infer<typeof MentionsResponse>;
+
+/** `matches[].path` is relative to `root`, the folder the search walked. */
+export const DirSearchResponse = z.object({
+  root: z.string(),
+  matches: z.array(FileMentionMatchSchema),
+  truncated: z.boolean(),
+});
+export type DirSearchResponse = z.infer<typeof DirSearchResponse>;
 
 export const GitStatusResponse = z.object({
   branch: z.string(),

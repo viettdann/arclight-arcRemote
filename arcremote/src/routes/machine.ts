@@ -1,13 +1,15 @@
 import { readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
-import type { DirsResponse, MachineStatus, ModelsResponse } from '@arcremote/shared/api';
+import { dirname, join } from 'node:path';
+import type { DirSearchResponse, DirsResponse, MachineStatus, ModelsResponse } from '@arcremote/shared/api';
+import { rankFileMatches } from '@arcremote/shared/file-rank';
 import { type Context, Hono } from 'hono';
 import type { AppDeps } from '../app';
-import { ripgrepAvailable } from '../mentions';
+import { listMatchingDirs, RipgrepUnavailableError, ripgrepAvailable } from '../ripgrep';
+import { resolveUserPath } from '../user-path';
 import { arcremoteTarget, arcremoteVersion } from '../version';
 
-function fail(c: Context, status: 400 | 404, code: string, message: string): Response {
+function fail(c: Context, status: 400 | 404 | 501, code: string, message: string): Response {
   return c.json({ code, message }, status);
 }
 
@@ -42,9 +44,8 @@ export function machineRoutes(deps: AppDeps): Hono {
   app.get('/models', async (c) => c.json((await deps.manager.models()) satisfies ModelsResponse));
 
   app.get('/dirs', async (c) => {
-    const requested = c.req.query('path') || homedir();
-    if (!isAbsolute(requested)) return fail(c, 400, 'path_not_absolute', 'The path must be absolute.');
-    const path = resolve(requested);
+    const path = resolveUserPath(c.req.query('path') || homedir());
+    if (path === null) return fail(c, 400, 'path_not_absolute', 'The path must be absolute or start with ~.');
     try {
       const entries = await readdir(path, { withFileTypes: true });
       const names: string[] = [];
@@ -61,6 +62,25 @@ export function machineRoutes(deps: AppDeps): Hono {
       return c.json(body);
     } catch {
       return fail(c, 404, 'dir_not_found', `The folder ${path} does not exist or cannot be read.`);
+    }
+  });
+
+  app.get('/dirs/search', async (c) => {
+    const root = resolveUserPath(c.req.query('root') || homedir());
+    if (root === null) return fail(c, 400, 'path_not_absolute', 'The path must be absolute or start with ~.');
+    const q = c.req.query('q') ?? '';
+    if (!(await stat(root).catch(() => null))?.isDirectory()) {
+      return fail(c, 404, 'dir_not_found', `The folder ${root} does not exist or cannot be read.`);
+    }
+    try {
+      const { dirs, truncated } = await listMatchingDirs(root, q, { signal: c.req.raw.signal });
+      const body: DirSearchResponse = { root, matches: rankFileMatches(dirs, q), truncated };
+      return c.json(body);
+    } catch (error) {
+      if (error instanceof RipgrepUnavailableError) {
+        return fail(c, 501, 'ripgrep_unavailable', 'ripgrep is not installed on this machine.');
+      }
+      throw error;
     }
   });
 

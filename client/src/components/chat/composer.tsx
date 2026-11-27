@@ -73,6 +73,7 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/h
 import { InputGroup, InputGroupAddon, InputGroupTextarea } from '@/components/ui/input-group';
 import { Progress, ProgressLabel, ProgressValue } from '@/components/ui/progress';
 import { toast } from '@/components/ui/toast';
+import { useDebounced } from '@/hooks/use-debounced';
 import { formatTokens } from './blocks';
 import { loadDraftImages, saveDraftImages } from './draft-images';
 
@@ -243,15 +244,6 @@ function useFork(machineId: string, projectId: string, sessionId: string | null,
     },
     onError: failed('Could not fork the session'),
   });
-}
-
-function useDebounced<T>(value: T, delayMs: number): T {
-  const [debounced, setDebounced] = useState(value);
-  useEffect(() => {
-    const timer = setTimeout(() => setDebounced(value), delayMs);
-    return () => clearTimeout(timer);
-  }, [value, delayMs]);
-  return debounced;
 }
 
 // A ref callback: React calls it when the highlight moves to another row, which keeps that row in view.

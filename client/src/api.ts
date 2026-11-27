@@ -3,6 +3,7 @@ import {
   type ApprovalDecision,
   type ContextUsageResponse,
   type CreateKeyResponse,
+  type DirSearchResponse,
   type DirsResponse,
   type GitBranch,
   type GitCommitResponse,
@@ -102,6 +103,8 @@ export const qk = {
   machineStatus: (machineId: string) => ['machine', machineId, 'status'] as const,
   models: (machineId: string) => ['machine', machineId, 'models'] as const,
   dirs: (machineId: string, path: string | undefined) => ['machine', machineId, 'dirs', path ?? ''] as const,
+  dirSearch: (machineId: string, root: string | undefined, q: string) =>
+    ['machine', machineId, 'dirSearch', root ?? '', q] as const,
   projects: (machineId: string) => ['machine', machineId, 'projects'] as const,
   sessions: (machineId: string, projectId: string) => ['machine', machineId, 'project', projectId, 'sessions'] as const,
   context: (machineId: string, projectId: string, sessionId: string) =>
@@ -132,6 +135,8 @@ const M = ROUTES.machine;
 export const getMachineStatus = (m: string) => api<MachineStatus>(machinePath(m, M.status));
 export const listModels = (m: string) => api<ModelsResponse>(machinePath(m, M.models));
 export const listDirs = (m: string, path?: string) => api<DirsResponse>(withQuery(machinePath(m, M.dirs), { path }));
+export const searchDirs = (m: string, root: string | undefined, q: string, signal?: AbortSignal) =>
+  api<DirSearchResponse>(withQuery(machinePath(m, M.dirSearch), { root, q }), { signal });
 export const updateMachine = (m: string) => api<UpdateResponse>(machinePath(m, M.update), { method: 'POST' });
 
 export const listProjects = (m: string) => api<Project[]>(machinePath(m, M.projects));
