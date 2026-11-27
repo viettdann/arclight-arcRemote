@@ -1,6 +1,6 @@
 # arcRemote
 
-> All work happens on the `develop` branch. `main` is kept for releases.
+> All work happens on the `develop` branch.
 
 Drive Claude Code on a remote machine from your phone: pick a machine, open a folder, chat. Turns keep running when the browser is closed.
 
@@ -23,3 +23,7 @@ bun test
 ```
 
 Setup, environment variables and deployment: [docs/setup.md](docs/setup.md) (on `develop`).
+
+## License
+
+[PolyForm Noncommercial 1.0.0](LICENSE.md): free for noncommercial use; commercial use needs a separate license from the author.
