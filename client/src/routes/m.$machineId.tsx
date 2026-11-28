@@ -4,6 +4,7 @@ import { LoaderCircleIcon, RefreshCwIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { errorMessage, listMachines, qk } from '@/api';
 import { AppShell } from '@/components/app-shell';
+import { GitPanelProvider } from '@/components/git-panel';
 import { PageHeader } from '@/components/page-header';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -88,7 +89,11 @@ function MachineLayout() {
     );
   }
 
-  return <AppShell machineId={machineId}>{body}</AppShell>;
+  return (
+    <GitPanelProvider machineId={machineId}>
+      <AppShell machineId={machineId}>{body}</AppShell>
+    </GitPanelProvider>
+  );
 }
 
 function Notice({ title, text, children }: { title: string; text: string; children: ReactNode }) {

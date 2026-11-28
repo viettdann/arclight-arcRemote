@@ -1,11 +1,20 @@
 import type { Project, SessionSummary } from '@arcremote/shared/api';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
-import { ChevronsUpDownIcon, FolderIcon, FolderOpenIcon, MonitorIcon, PlusIcon, SettingsIcon } from 'lucide-react';
+import {
+  ChevronsUpDownIcon,
+  FolderIcon,
+  GitBranchIcon,
+  FolderOpenIcon,
+  MonitorIcon,
+  PlusIcon,
+  SettingsIcon,
+} from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { errorMessage, listMachines, listProjects, listSessions, qk } from '@/api';
 import { ClaudeUsage } from '@/components/claude-usage';
 import { FolderPicker } from '@/components/folder-picker';
+import { useOpenGitPanel } from '@/components/git-panel';
 import { OnlineDot } from '@/components/online-dot';
 import { SessionActions } from '@/components/session-actions';
 import { Button } from '@/components/ui/button';
@@ -249,6 +258,7 @@ function ProjectRow({
   const active = params.projectId === project.id;
   const [open, setOpen] = useState(active);
   const [showArchived, setShowArchived] = useState(false);
+  const openGitPanel = useOpenGitPanel();
 
   // Arriving in a project by any route (a link, the folder picker, a fork) reveals its sessions.
   useEffect(() => {
@@ -260,7 +270,7 @@ function ProjectRow({
       {/* Above the rename editor (z-20) of a row scrolling under it. */}
       <div className="sticky top-0 z-30 bg-sidebar">
         <CollapsibleTrigger
-          render={<SidebarMenuButton className="h-10 md:h-8" title={project.path} />}
+          render={<SidebarMenuButton className="h-10 pr-11 md:h-8 md:pr-9" title={project.path} />}
           aria-label={`${project.name}, ${open ? 'collapse' : 'expand'}`}
         >
           {open ? (
@@ -270,6 +280,19 @@ function ProjectRow({
           )}
           <span className="min-w-0 flex-1 truncate font-medium">{project.name}</span>
         </CollapsibleTrigger>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="absolute top-1/2 right-0.5 size-10 -translate-y-1/2 text-muted-foreground md:size-8"
+          aria-label={`Open the git panel for ${project.name}`}
+          title="Git"
+          onClick={() => {
+            onNavigate();
+            openGitPanel(project.id);
+          }}
+        >
+          <GitBranchIcon />
+        </Button>
       </div>
       <CollapsibleContent>
         {open ? (

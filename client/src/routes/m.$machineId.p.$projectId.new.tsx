@@ -4,6 +4,7 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { ApiError, listSessions, qk } from '@/api';
 import { Composer } from '@/components/chat/composer';
 import { ChatNotFound, Transcript } from '@/components/chat/transcript';
+import { GitPanelButton } from '@/components/git-panel';
 import { PageHeader } from '@/components/page-header';
 
 export const Route = createFileRoute('/m/$machineId/p/$projectId/new')({
@@ -30,7 +31,10 @@ function NewSessionPage() {
   return (
     // A fixed height, not `flex-1`: the layout around the outlet grows with its content, and the transcript must scroll inside.
     <div className="flex h-[calc(100dvh-var(--app-bar-height))] min-w-0 flex-col">
-      <PageHeader title={projectMissing ? 'Not found' : 'New session'} />
+      <PageHeader
+        title={projectMissing ? 'Not found' : 'New session'}
+        actions={projectMissing ? undefined : <GitPanelButton projectId={projectId} />}
+      />
       {projectMissing ? (
         <ChatNotFound
           machineId={machineId}

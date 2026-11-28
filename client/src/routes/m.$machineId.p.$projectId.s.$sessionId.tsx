@@ -1,13 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
-import { GitBranchIcon } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { ApiError, errorMessage, listProjects, listSessions, qk } from '@/api';
 import { Composer } from '@/components/chat/composer';
 import { RequestCard } from '@/components/chat/request-card';
 import { TasksPanel } from '@/components/chat/tasks-panel';
 import { ChatNotFound, Transcript } from '@/components/chat/transcript';
-import { GitPanel } from '@/components/git-panel';
+import { GitPanelButton } from '@/components/git-panel';
 import { PageHeader } from '@/components/page-header';
 import { SessionActions } from '@/components/session-actions';
 import { Button } from '@/components/ui/button';
@@ -25,7 +24,6 @@ function SessionPage() {
 
 function SessionChat({ machineId, projectId, sessionId }: { machineId: string; projectId: string; sessionId: string }) {
   const navigate = useNavigate();
-  const [gitOpen, setGitOpen] = useState(false);
   const { state, connection, loaded } = useSessionStream(machineId, projectId, sessionId);
   const sessions = useQuery({
     queryKey: qk.sessions(machineId, projectId),
@@ -63,15 +61,7 @@ function SessionChat({ machineId, projectId, sessionId }: { machineId: string; p
         actions={
           notFound ? undefined : (
             <>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="size-10 md:size-8"
-                aria-label="Open the git panel"
-                onClick={() => setGitOpen(true)}
-              >
-                <GitBranchIcon />
-              </Button>
+              <GitPanelButton projectId={projectId} />
               {session ? (
                 <SessionActions
                   machineId={machineId}
@@ -143,7 +133,6 @@ function SessionChat({ machineId, projectId, sessionId }: { machineId: string; p
           ) : null}
         </>
       )}
-      <GitPanel machineId={machineId} projectId={projectId} open={gitOpen} onOpenChange={setGitOpen} />
     </div>
   );
 }

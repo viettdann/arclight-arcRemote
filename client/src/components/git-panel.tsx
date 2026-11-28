@@ -1,7 +1,7 @@
 import type { GitStatusResponse } from '@arcremote/shared/api';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronRightIcon, GitBranchIcon, LoaderCircleIcon, RefreshCwIcon, XIcon } from 'lucide-react';
-import { useState } from 'react';
+import { createContext, type ReactNode, useCallback, useContext, useState } from 'react';
 import { ApiError, errorMessage, gitCommit, gitDiff, gitLog, gitStatus, qk } from '@/api';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -16,7 +16,60 @@ import { cn } from '@/lib/utils';
 
 type GitFile = GitStatusResponse['files'][number];
 
-export function GitPanel({
+const OpenGitPanelContext = createContext<((projectId: string) => void) | null>(null);
+
+export function useOpenGitPanel(): (projectId: string) => void {
+  const openGitPanel = useContext(OpenGitPanelContext);
+  if (!openGitPanel) throw new Error('useOpenGitPanel: no GitPanelProvider above this component');
+  return openGitPanel;
+}
+
+/** One git sheet per machine layout, opened for any of its folders from the sidebar or a page header. */
+export function GitPanelProvider({ machineId, children }: { machineId: string; children: ReactNode }) {
+  const [target, setTarget] = useState<{ machineId: string; projectId: string } | null>(null);
+  const [open, setOpen] = useState(false);
+  const openGitPanel = useCallback(
+    (projectId: string) => {
+      setTarget({ machineId, projectId });
+      setOpen(true);
+    },
+    [machineId],
+  );
+
+  return (
+    <OpenGitPanelContext value={openGitPanel}>
+      {children}
+      {/* The target outlives `open` so the sheet keeps its content while it animates out; the key drops one folder's selection before another's opens. */}
+      {target?.machineId === machineId ? (
+        <GitPanel
+          key={target.projectId}
+          machineId={machineId}
+          projectId={target.projectId}
+          open={open}
+          onOpenChange={setOpen}
+        />
+      ) : null}
+    </OpenGitPanelContext>
+  );
+}
+
+export function GitPanelButton({ projectId }: { projectId: string }) {
+  const openGitPanel = useOpenGitPanel();
+  return (
+    <Button
+      variant="ghost"
+      size="icon"
+      className="size-10 md:size-8"
+      aria-label="Open the git panel"
+      title="Git"
+      onClick={() => openGitPanel(projectId)}
+    >
+      <GitBranchIcon />
+    </Button>
+  );
+}
+
+function GitPanel({
   machineId,
   projectId,
   open,
