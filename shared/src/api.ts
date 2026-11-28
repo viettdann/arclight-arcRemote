@@ -29,6 +29,15 @@ export const ROUTES = {
     gitLog: (pid: string) => `/projects/${seg(pid)}/git/log`,
     gitBranches: (pid: string) => `/projects/${seg(pid)}/git/branches`,
     gitCommit: (pid: string) => `/projects/${seg(pid)}/git/commit`,
+    gitCommitDetail: (pid: string) => `/projects/${seg(pid)}/git/commit-detail`,
+    gitHeadMessage: (pid: string) => `/projects/${seg(pid)}/git/head-message`,
+    gitStage: (pid: string) => `/projects/${seg(pid)}/git/stage`,
+    gitUnstage: (pid: string) => `/projects/${seg(pid)}/git/unstage`,
+    gitCheckout: (pid: string) => `/projects/${seg(pid)}/git/checkout`,
+    gitFetch: (pid: string) => `/projects/${seg(pid)}/git/fetch`,
+    gitPull: (pid: string) => `/projects/${seg(pid)}/git/pull`,
+    gitPush: (pid: string) => `/projects/${seg(pid)}/git/push`,
+    gitInit: (pid: string) => `/projects/${seg(pid)}/git/init`,
     sessions: (pid: string) => `/projects/${seg(pid)}/sessions`,
     session: (pid: string, sid: string) => `/projects/${seg(pid)}/sessions/${seg(sid)}`,
     fork: (pid: string, sid: string) => `/projects/${seg(pid)}/sessions/${seg(sid)}/fork`,
@@ -293,6 +302,8 @@ export const GitStatusResponse = z.object({
   upstream: z.string().nullable(),
   ahead: z.number(),
   behind: z.number(),
+  /** `origin`'s URL, null when there is none; absent from arcremote before 1.2.0. */
+  remoteUrl: z.string().nullable().optional(),
   /** `index` and `worktree` are the porcelain v2 XY letters: `.` unchanged, `?` untracked. */
   files: z.array(z.object({ path: z.string(), index: z.string(), worktree: z.string() })),
 });
@@ -307,14 +318,82 @@ export const GitLogEntry = z.object({ hash: z.string(), subject: z.string(), aut
 export type GitLogEntry = z.infer<typeof GitLogEntry>;
 export const GitLogResponse = z.array(GitLogEntry);
 
-export const GitBranch = z.object({ name: z.string(), current: z.boolean() });
+/** `remote` marks a branch that exists only on a remote, named without the remote; absent from arcremote before 1.2.0. */
+export const GitBranch = z.object({ name: z.string(), current: z.boolean(), remote: z.boolean().optional() });
 export type GitBranch = z.infer<typeof GitBranch>;
 export const GitBranchesResponse = z.array(GitBranch);
 
-export const GitCommitRequest = z.object({
-  message: z.string().trim().min(1),
-  paths: z.array(z.string().min(1)).min(1),
-});
+/** `paths` may be empty only when amending, which then rewrites the message alone. */
+export const GitCommitRequest = z
+  .object({
+    message: z.string().trim().min(1),
+    paths: z.array(z.string().min(1)),
+    amend: z.boolean().optional(),
+  })
+  .refine((body) => body.amend === true || body.paths.length > 0);
 export type GitCommitRequest = z.infer<typeof GitCommitRequest>;
 export const GitCommitResponse = z.object({ hash: z.string() });
 export type GitCommitResponse = z.infer<typeof GitCommitResponse>;
+
+/** `patch` is the diff against the first parent; `files` lists what it touches in the patch's order, `status` being git's letter and a binary file counting no lines. */
+export const GitCommitDetailResponse = z.object({
+  hash: z.string(),
+  parents: z.array(z.string()),
+  author: z.string(),
+  email: z.string(),
+  date: z.string(),
+  message: z.string(),
+  files: z.array(
+    z.object({
+      status: z.string(),
+      path: z.string(),
+      origPath: z.string().optional(),
+      additions: z.number(),
+      deletions: z.number(),
+      binary: z.boolean(),
+    }),
+  ),
+  patch: z.string(),
+  truncated: z.boolean(),
+});
+export type GitCommitDetailResponse = z.infer<typeof GitCommitDetailResponse>;
+
+export const GitHeadMessageResponse = z.object({ message: z.string().nullable() });
+export type GitHeadMessageResponse = z.infer<typeof GitHeadMessageResponse>;
+
+export const GitPathsRequest = z.object({ paths: z.array(z.string().min(1)).min(1) });
+export type GitPathsRequest = z.infer<typeof GitPathsRequest>;
+
+export const GitCheckoutRequest = z.object({ branch: z.string().min(1) });
+export type GitCheckoutRequest = z.infer<typeof GitCheckoutRequest>;
+
+export const GitPullRequest = z.object({ rebase: z.boolean().optional() });
+export type GitPullRequest = z.infer<typeof GitPullRequest>;
+
+export const GitPushModeSchema = z.enum([
+  'normal',
+  'set-upstream',
+  'force-with-lease',
+  'force-with-lease-no-includes',
+  'force',
+]);
+export type GitPushMode = z.infer<typeof GitPushModeSchema>;
+export const GitPushRequest = z.object({ mode: GitPushModeSchema });
+export type GitPushRequest = z.infer<typeof GitPushRequest>;
+
+/** `output` is the first line git printed, possibly empty. */
+export const GitRemoteResponse = z.object({ output: z.string() });
+export type GitRemoteResponse = z.infer<typeof GitRemoteResponse>;
+
+/** A blank field leaves that part alone; `branch` names the first branch of a new repository. */
+export const GitInitRequest = z.object({
+  branch: z.string().trim().min(1).optional(),
+  remoteUrl: z.string().trim().min(1).optional(),
+});
+export type GitInitRequest = z.infer<typeof GitInitRequest>;
+/** `initialized` is false when the folder already was in a repository, so only the remote was set. */
+export const GitInitResponse = z.object({ initialized: z.boolean() });
+export type GitInitResponse = z.infer<typeof GitInitResponse>;
+
+/** The arcremote version that added staging, branch switching, remotes, amend, commit detail and init. */
+export const GIT_ACTIONS_SINCE = '1.2.0';

@@ -2,7 +2,12 @@ import { stat } from 'node:fs/promises';
 import {
   GIT_LOG_DEFAULT_LIMIT,
   GIT_LOG_MAX_LIMIT,
+  GitCheckoutRequest,
   GitCommitRequest,
+  GitInitRequest,
+  GitPathsRequest,
+  GitPullRequest,
+  GitPushRequest,
   type MentionsResponse,
   OpenProjectRequest,
   type Project,
@@ -11,7 +16,23 @@ import { rankFileMatches } from '@arcremote/shared/file-rank';
 import { type Context, Hono } from 'hono';
 import type { AppDeps } from '../app';
 import { deleteProject, getProject, listProjects, openProject } from '../db';
-import { GitError, gitBranches, gitCommit, gitDiff, gitLog, gitStatus } from '../git';
+import {
+  GitError,
+  gitBranches,
+  gitCheckout,
+  gitCommit,
+  gitCommitDetail,
+  gitDiff,
+  gitFetch,
+  gitHeadMessage,
+  gitInit,
+  gitLog,
+  gitPull,
+  gitPush,
+  gitStage,
+  gitStatus,
+  gitUnstage,
+} from '../git';
 import { listProjectFiles, RipgrepUnavailableError } from '../ripgrep';
 import { resolveUserPath } from '../user-path';
 
@@ -91,10 +112,63 @@ export function projectRoutes(deps: AppDeps): Hono {
 
   app.get('/projects/:pid/git/branches', (c) => git(c, (p) => gitBranches(p.path, c.req.raw.signal)));
 
+  app.get('/projects/:pid/git/commit-detail', (c) => {
+    const hash = c.req.query('hash') ?? '';
+    return git(c, (p) => gitCommitDetail(p.path, hash, c.req.raw.signal));
+  });
+
+  app.get('/projects/:pid/git/head-message', (c) =>
+    git(c, async (p) => ({ message: await gitHeadMessage(p.path, c.req.raw.signal) })),
+  );
+
+  // The writing routes take no abort signal: a browser that goes away must not kill git halfway through.
   app.post('/projects/:pid/git/commit', async (c) => {
     const body = GitCommitRequest.safeParse(await c.req.json().catch(() => undefined));
     if (!body.success) return fail(c, 400, 'invalid_request', 'A commit needs a message and at least one file.');
-    return git(c, (p) => gitCommit(p.path, body.data.message, body.data.paths));
+    return git(c, (p) => gitCommit(p.path, body.data.message, body.data.paths, body.data.amend));
+  });
+
+  const ok = async (run: Promise<void>) => {
+    await run;
+    return { ok: true };
+  };
+
+  app.post('/projects/:pid/git/stage', async (c) => {
+    const body = GitPathsRequest.safeParse(await c.req.json().catch(() => undefined));
+    if (!body.success) return fail(c, 400, 'invalid_request', 'At least one file path is required.');
+    return git(c, (p) => ok(gitStage(p.path, body.data.paths)));
+  });
+
+  app.post('/projects/:pid/git/unstage', async (c) => {
+    const body = GitPathsRequest.safeParse(await c.req.json().catch(() => undefined));
+    if (!body.success) return fail(c, 400, 'invalid_request', 'At least one file path is required.');
+    return git(c, (p) => ok(gitUnstage(p.path, body.data.paths)));
+  });
+
+  app.post('/projects/:pid/git/checkout', async (c) => {
+    const body = GitCheckoutRequest.safeParse(await c.req.json().catch(() => undefined));
+    if (!body.success) return fail(c, 400, 'invalid_request', 'A branch name is required.');
+    return git(c, (p) => ok(gitCheckout(p.path, body.data.branch)));
+  });
+
+  app.post('/projects/:pid/git/fetch', (c) => git(c, (p) => gitFetch(p.path)));
+
+  app.post('/projects/:pid/git/pull', async (c) => {
+    const body = GitPullRequest.safeParse(await c.req.json().catch(() => ({})));
+    if (!body.success) return fail(c, 400, 'invalid_request', 'rebase must be true or false.');
+    return git(c, (p) => gitPull(p.path, body.data.rebase === true));
+  });
+
+  app.post('/projects/:pid/git/push', async (c) => {
+    const body = GitPushRequest.safeParse(await c.req.json().catch(() => undefined));
+    if (!body.success) return fail(c, 400, 'invalid_request', 'A push mode is required.');
+    return git(c, (p) => gitPush(p.path, body.data.mode));
+  });
+
+  app.post('/projects/:pid/git/init', async (c) => {
+    const body = GitInitRequest.safeParse(await c.req.json().catch(() => ({})));
+    if (!body.success) return fail(c, 400, 'invalid_request', 'The branch and the remote URL must be text.');
+    return git(c, (p) => gitInit(p.path, body.data));
   });
 
   return app;

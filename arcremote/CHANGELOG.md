@@ -6,10 +6,20 @@
 
 - `GET /dirs/search?root=&q=` finds folders under `root` whose path fuzzily matches `q`, using ripgrep and the `@` mention ranking; hidden folders are skipped and the walk stops at depth 8 or after 8 seconds.
 - `GET /usage` reports the Claude plan's rate-limit windows (percent used and reset time) from a one-off Claude Code probe, cached for 5 minutes; a failed read is reported as unavailable instead of an error.
+- `POST /projects/:pid/git/stage` and `/git/unstage` add files to the index and take them out again; unstaging also works before the first commit.
+- `POST /projects/:pid/git/checkout` switches to a branch, creating it from the remote branch of the same name when there is no local one.
+- `POST /projects/:pid/git/fetch`, `/git/pull` (`rebase` optional) and `/git/push` (`mode`: `normal`, `set-upstream`, `force-with-lease`, `force-with-lease-no-includes`, `force`) talk to the remote with the machine's own credential helpers and SSH agent; git never prompts, and a remote that wants a login fails with a message saying so.
+- `POST /projects/:pid/git/init` runs `git init` in a folder that is in no repository (`branch` optional) and sets `origin` when `remoteUrl` is given.
+- `GET /projects/:pid/git/commit-detail?hash=` returns a commit's author, message, changed files with their added and deleted line counts, and patch against its first parent; `GET /projects/:pid/git/head-message` returns the last commit's whole message.
+- `POST /projects/:pid/git/commit` accepts `amend`, which rewrites the last commit; with no `paths` it rewrites the message alone.
+- `GET /projects/:pid/git/status` reports `remoteUrl`, the URL of `origin`.
 
 ### Changed
 
 - `GET /dirs` and `POST /projects` accept a path starting with `~`.
+- `GET /projects/:pid/git/branches` also lists branches that exist only on a remote, marked `remote`.
+- Git commands override every program the repository's own config names (merge drivers, transport and signing programs) with git's default; a repository that sets a filter or a `remote.<name>.vcs` helper is still refused.
+- A failed git command reports the `fatal:` or `error:` line of git's output instead of its first line.
 
 ## 1.1.0
 

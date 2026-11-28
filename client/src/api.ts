@@ -7,9 +7,15 @@ import {
   type DirSearchResponse,
   type DirsResponse,
   type GitBranch,
+  type GitCommitDetailResponse,
   type GitCommitResponse,
   type GitDiffResponse,
+  type GitHeadMessageResponse,
+  type GitInitRequest,
+  type GitInitResponse,
   type GitLogEntry,
+  type GitPushMode,
+  type GitRemoteResponse,
   type GitStatusResponse,
   type MachineInfo,
   type MachineStatus,
@@ -121,6 +127,8 @@ export const qk = {
   gitLog: (machineId: string, projectId: string) => ['machine', machineId, 'project', projectId, 'git', 'log'] as const,
   gitBranches: (machineId: string, projectId: string) =>
     ['machine', machineId, 'project', projectId, 'git', 'branches'] as const,
+  gitCommitDetail: (machineId: string, projectId: string, hash: string) =>
+    ['machine', machineId, 'project', projectId, 'git', 'commit', hash] as const,
 };
 
 export const listKeys = () => api<ApiKeyInfo[]>(ROUTES.keys);
@@ -227,5 +235,27 @@ export const gitDiff = (m: string, pid: string, path: string, staged: boolean) =
 export const gitLog = (m: string, pid: string, limit?: number) =>
   api<GitLogEntry[]>(withQuery(machinePath(m, M.gitLog(pid)), { limit: limit?.toString() }));
 export const gitBranches = (m: string, pid: string) => api<GitBranch[]>(machinePath(m, M.gitBranches(pid)));
-export const gitCommit = (m: string, pid: string, message: string, paths: string[]) =>
-  api<GitCommitResponse>(machinePath(m, M.gitCommit(pid)), { method: 'POST', body: { message, paths } });
+export const gitCommit = (m: string, pid: string, message: string, paths: string[], amend: boolean) =>
+  // arcremote before 1.2.0 ignores `amend`; the panel offers it only from that version on.
+  api<GitCommitResponse>(machinePath(m, M.gitCommit(pid)), {
+    method: 'POST',
+    body: { message, paths, amend: amend || undefined },
+  });
+export const gitCommitDetail = (m: string, pid: string, hash: string) =>
+  api<GitCommitDetailResponse>(withQuery(machinePath(m, M.gitCommitDetail(pid)), { hash }));
+export const gitHeadMessage = (m: string, pid: string) =>
+  api<GitHeadMessageResponse>(machinePath(m, M.gitHeadMessage(pid)));
+export const gitStage = (m: string, pid: string, paths: string[]) =>
+  api<OkResponse>(machinePath(m, M.gitStage(pid)), { method: 'POST', body: { paths } });
+export const gitUnstage = (m: string, pid: string, paths: string[]) =>
+  api<OkResponse>(machinePath(m, M.gitUnstage(pid)), { method: 'POST', body: { paths } });
+export const gitCheckout = (m: string, pid: string, branch: string) =>
+  api<OkResponse>(machinePath(m, M.gitCheckout(pid)), { method: 'POST', body: { branch } });
+export const gitFetch = (m: string, pid: string) =>
+  api<GitRemoteResponse>(machinePath(m, M.gitFetch(pid)), { method: 'POST' });
+export const gitPull = (m: string, pid: string, rebase: boolean) =>
+  api<GitRemoteResponse>(machinePath(m, M.gitPull(pid)), { method: 'POST', body: { rebase } });
+export const gitPush = (m: string, pid: string, mode: GitPushMode) =>
+  api<GitRemoteResponse>(machinePath(m, M.gitPush(pid)), { method: 'POST', body: { mode } });
+export const gitInit = (m: string, pid: string, body: GitInitRequest) =>
+  api<GitInitResponse>(machinePath(m, M.gitInit(pid)), { method: 'POST', body });

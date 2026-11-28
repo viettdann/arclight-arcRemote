@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { createContext, memo, type ReactNode, use, useState } from 'react';
 import { type Components, Streamdown } from 'streamdown';
+import { DiffStats, PathLabel } from '@/components/file-labels';
 import { Bubble, BubbleContent } from '@/components/ui/bubble';
 import {
   CodeBlock,
@@ -489,18 +490,6 @@ const DIFF_ROW_CLASS: Record<DiffLine['kind'], string> = {
 
 const DIFF_MARK: Record<DiffLine['kind'], string> = { same: ' ', added: '+', removed: '−' };
 
-function DiffStats({ lines }: { lines: EditLine[] }) {
-  const added = lines.filter((line) => line.kind === 'added').length;
-  const removed = lines.filter((line) => line.kind === 'removed').length;
-  return (
-    <span className="shrink-0 font-mono text-xs tabular-nums">
-      {added > 0 ? <span className="text-emerald-600 dark:text-emerald-400">+{added}</span> : null}
-      {added > 0 && removed > 0 ? ' ' : null}
-      {removed > 0 ? <span className="text-destructive">−{removed}</span> : null}
-    </span>
-  );
-}
-
 function lineCount(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : undefined;
 }
@@ -520,16 +509,6 @@ function readRange(input: unknown, result: ToolResult | undefined): string {
   }
   const numbers = Array.from(resultParts(result.content).text.matchAll(READ_LINE_NUMBER), (match) => match[1]);
   return numbers.length > 0 ? `:${numbers[0]}-${numbers[numbers.length - 1]}` : '';
-}
-
-function PathLabel({ path }: { path: string }) {
-  const slash = path.lastIndexOf('/');
-  return (
-    <span className="min-w-0 font-mono text-xs wrap-anywhere">
-      {slash >= 0 ? <span className="text-muted-foreground">{path.slice(0, slash + 1)}</span> : null}
-      <span className="text-foreground">{path.slice(slash + 1)}</span>
-    </span>
-  );
 }
 
 function EditDiff({ path, lines }: { path: string; lines: EditLine[] }) {
@@ -615,7 +594,12 @@ function FileEditBlock({ name, input, result, running }: ToolProps) {
       <TraceTitle className={cn('flex items-baseline gap-2 whitespace-normal', !result?.isError && 'text-foreground')}>
         <span className="shrink-0 font-medium">{verb}</span>
         <PathLabel path={path} />
-        {lines.length > 0 ? <DiffStats lines={lines} /> : null}
+        {lines.length > 0 ? (
+          <DiffStats
+            added={lines.filter((line) => line.kind === 'added').length}
+            removed={lines.filter((line) => line.kind === 'removed').length}
+          />
+        ) : null}
       </TraceTitle>
     </TraceLine>
   );
