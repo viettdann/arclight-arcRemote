@@ -2,7 +2,7 @@ import type { MachineInfo } from '@arcremote/shared/api';
 import { MACHINE_NAME_MAX } from '@arcremote/shared/tunnel';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { ArrowRightIcon, DownloadIcon, FolderIcon, LoaderCircleIcon, PencilIcon, Trash2Icon } from 'lucide-react';
+import { ArrowRightIcon, FolderIcon, PencilIcon, Trash2Icon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import {
   ApiError,
@@ -41,6 +41,7 @@ const UPDATE_TIMEOUT_MS = 5 * 60 * 1000;
 /** What the machine looked like when Update was pressed; the update is over once it reconnects, on any version. */
 interface PendingUpdate {
   fromVersion: string | null;
+  toVersion: string;
   fromConnectedAt: number | null;
   startedAt: number;
 }
@@ -51,6 +52,7 @@ export function MachineList() {
   const [updates, setUpdates] = useState<Record<string, PendingUpdate>>({});
   const [updateErrors, setUpdateErrors] = useState<Record<string, string>>({});
   const [deleting, setDeleting] = useState<MachineInfo | null>(null);
+  const [confirmingUpdate, setConfirmingUpdate] = useState<{ machine: MachineInfo; toVersion: string } | null>(null);
   const updating = Object.keys(updates).length > 0;
 
   const machines = useQuery({
@@ -64,11 +66,16 @@ export function MachineList() {
     setUpdateErrors(({ [id]: _previous, ...rest }) => (error === null ? rest : { ...rest, [id]: error }));
   };
 
-  const startUpdate = async (machine: MachineInfo) => {
+  const startUpdate = async (machine: MachineInfo, toVersion: string) => {
     setUpdateErrors(({ [machine.id]: _previous, ...rest }) => rest);
     setUpdates((current) => ({
       ...current,
-      [machine.id]: { fromVersion: machine.version, fromConnectedAt: machine.connectedAt, startedAt: Date.now() },
+      [machine.id]: {
+        fromVersion: machine.version,
+        toVersion,
+        fromConnectedAt: machine.connectedAt,
+        startedAt: Date.now(),
+      },
     }));
     try {
       const result = await updateMachine(machine.id);
@@ -129,9 +136,9 @@ export function MachineList() {
             <MachineRow
               key={machine.id}
               machine={machine}
-              updating={machine.id in updates}
+              updatingTo={updates[machine.id]?.toVersion ?? null}
               updateError={updateErrors[machine.id] ?? null}
-              onUpdate={() => startUpdate(machine)}
+              onUpdate={(toVersion) => setConfirmingUpdate({ machine, toVersion })}
               onDelete={() => {
                 remove.reset();
                 setDeleting(machine);
@@ -140,6 +147,37 @@ export function MachineList() {
           ))}
         </ul>
       </FramePanel>
+
+      <AlertDialog
+        open={confirmingUpdate !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirmingUpdate(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="min-w-0 break-words">
+              Update {confirmingUpdate ? (confirmingUpdate.machine.name ?? confirmingUpdate.machine.id) : 'machine'} to{' '}
+              {confirmingUpdate?.toVersion}?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              arcremote restarts on the new version, which stops any running session on this machine.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="h-10 md:h-8">Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="h-10 md:h-8"
+              onClick={() => {
+                if (confirmingUpdate) void startUpdate(confirmingUpdate.machine, confirmingUpdate.toVersion);
+                setConfirmingUpdate(null);
+              }}
+            >
+              Update
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog
         open={deleting !== null}
@@ -182,15 +220,15 @@ export function MachineList() {
 
 function MachineRow({
   machine,
-  updating,
+  updatingTo,
   updateError,
   onUpdate,
   onDelete,
 }: {
   machine: MachineInfo;
-  updating: boolean;
+  updatingTo: string | null;
   updateError: string | null;
-  onUpdate: () => void;
+  onUpdate: (toVersion: string) => void;
   onDelete: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -219,6 +257,8 @@ function MachineRow({
     if (commit && next !== '' && next !== machine.name) rename.mutate(next);
   };
 
+  const updating = updatingTo !== null;
+  const { updateVersion } = machine;
   const canOpen = machine.online && !updating;
   const status = [
     machine.online ? 'Online' : `Offline${machine.lastSeenAt ? `, last seen ${formatWhen(machine.lastSeenAt)}` : ''}`,
@@ -277,23 +317,28 @@ function MachineRow({
                   </span>
                 )}
               </span>
-              <span className="wrap-break-word text-muted-foreground text-xs">{status}</span>
+              <span className="wrap-break-word text-muted-foreground text-xs">
+                {status}
+                {updating ? (
+                  <> · Updating to {updatingTo}…</>
+                ) : updateVersion !== null ? (
+                  <>
+                    {' · '}
+                    <button
+                      type="button"
+                      className="-my-1 rounded-sm py-1 text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                      onClick={() => onUpdate(updateVersion)}
+                    >
+                      {updateVersion} available · Update
+                    </button>
+                  </>
+                ) : null}
+              </span>
             </div>
           )}
         </div>
 
         <div className="flex shrink-0 items-center gap-1 max-sm:w-full max-sm:pl-5">
-          {updating ? (
-            <Button variant="outline" className="h-10 md:h-8" disabled>
-              <LoaderCircleIcon className="animate-spin" />
-              Updating…
-            </Button>
-          ) : machine.updateAvailable ? (
-            <Button variant="outline" className="h-10 md:h-8" onClick={onUpdate}>
-              <DownloadIcon />
-              Update
-            </Button>
-          ) : null}
           {canOpen ? (
             <Link
               to="/m/$machineId"

@@ -91,7 +91,8 @@ export const MachineInfo = z.object({
   lastSeenAt: z.number().nullable(),
   version: z.string().nullable(),
   target: z.string().nullable(),
-  updateAvailable: z.boolean(),
+  // The release version this machine can update to; null when none is newer or servable for its target.
+  updateVersion: z.string().nullable(),
 });
 export type MachineInfo = z.infer<typeof MachineInfo>;
 export const ListMachinesResponse = z.array(MachineInfo);

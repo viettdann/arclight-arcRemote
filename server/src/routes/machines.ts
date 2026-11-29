@@ -23,11 +23,12 @@ const PREFIX = `${ROUTES.machines}/`;
 
 const unknownMachine: ApiErrorBody = { code: 'machine_not_found', message: 'Unknown machine' };
 
-function updateAvailable(status: TunnelStatus | undefined, release: ArcremoteManifest | null): boolean {
-  if (!status?.online || release === null) return false;
+function updateVersion(status: TunnelStatus | undefined, release: ArcremoteManifest | null): string | null {
+  if (!status?.online || release === null) return null;
   const { version, target } = status;
-  if (version === null || target === null || !isReleaseVersion(version)) return false;
-  return release.targets[target] !== undefined && Bun.semver.order(release.version, version) > 0;
+  if (version === null || target === null || !isReleaseVersion(version)) return null;
+  const newer = release.targets[target] !== undefined && Bun.semver.order(release.version, version) > 0;
+  return newer ? release.version : null;
 }
 
 export function machineRoutes(deps: MachineRouteDeps): Hono {
@@ -49,7 +50,7 @@ export function machineRoutes(deps: MachineRouteDeps): Hono {
         lastSeenAt: status?.last_seen_at ?? null,
         version: status?.version ?? null,
         target: status?.target ?? null,
-        updateAvailable: updateAvailable(status, release),
+        updateVersion: updateVersion(status, release),
       };
     });
     return c.json(body);
