@@ -60,10 +60,18 @@ jobs:
           if [ "$REF_TYPE" = tag ]; then tags="$REF_NAME release"; else tags=develop; fi
           args=()
           for tag in $tags; do args+=(-t "$image:$tag"); done
-          docker build \
+          echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          # The default docker driver can't export registry cache.
+          docker buildx create --use --driver docker-container
+          # Pins image and layer timestamps so an unchanged build keeps its digest.
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          docker buildx build \
             --build-arg ARCREMOTE_REPO_URL="https://github.com/${GITHUB_REPOSITORY}.git" \
             --build-arg ARCREMOTE_REF="$REF_NAME" \
             --label org.opencontainers.image.source="https://github.com/${GITHUB_REPOSITORY}" \
+            --provenance=false \
+            --sbom=false \
+            --cache-from "type=registry,ref=$image:buildcache" \
+            --cache-to "type=registry,ref=$image:buildcache,mode=max,ignore-error=true" \
+            --output type=image,push=true,rewrite-timestamp=true \
             "${args[@]}" .
-          echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          for tag in $tags; do docker push "$image:$tag"; done
