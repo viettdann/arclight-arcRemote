@@ -1,6 +1,6 @@
 import type { Draft, SessionState, ToolResult, TranscriptItem } from '@arcremote/shared/session-reducer';
 import { Link } from '@tanstack/react-router';
-import { memo, type ReactNode, useMemo } from 'react';
+import { memo, type ReactNode, useEffect, useMemo, useRef } from 'react';
 import { buttonVariants } from '@/components/ui/button';
 import {
   MessageScroller,
@@ -9,6 +9,7 @@ import {
   MessageScrollerItem,
   MessageScrollerProvider,
   MessageScrollerViewport,
+  useMessageScroller,
 } from '@/components/ui/message-scroller';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { StreamConnection } from '@/session/use-session-stream';
@@ -173,6 +174,34 @@ const EntryRow = memo(function EntryRow({ id, ...props }: EntryBlockProps & { id
   );
 });
 
+// The scroller's default `scrollEdgeThreshold`.
+const FOLLOW_EDGE_PX = 8;
+
+/** `lastUserId` is the newest user message: a new one jumps to the end and resumes following, wherever the view was. */
+function FollowingViewport({ lastUserId, children }: { lastUserId: string | undefined; children: ReactNode }) {
+  const { scrollToEnd } = useMessageScroller();
+  const seenUserId = useRef(lastUserId);
+  useEffect(() => {
+    if (seenUserId.current === lastUserId) return;
+    seenUserId.current = lastUserId;
+    scrollToEnd();
+  }, [lastUserId, scrollToEnd]);
+  return (
+    <MessageScrollerViewport
+      onWheel={(event) => {
+        // Any wheel stops the scroller following; one past the end scrolls nothing, so no scroll event would resume it.
+        if (event.deltaY <= 0) return;
+        const viewport = event.currentTarget;
+        requestAnimationFrame(() => {
+          if (viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= FOLLOW_EDGE_PX) scrollToEnd();
+        });
+      }}
+    >
+      {children}
+    </MessageScrollerViewport>
+  );
+}
+
 // A thinking block that arrived without its summary has nothing to show.
 function visible(item: TranscriptItem): boolean {
   return item.kind !== 'thinking' || item.text !== '';
@@ -309,7 +338,9 @@ export function Transcript({ state, connection, loaded, commands = false, projec
     });
   };
 
-  const empty = (index.items.get(MAIN) ?? []).length === 0 && !hasDrafts;
+  const mainItems = index.items.get(MAIN) ?? [];
+  const empty = mainItems.length === 0 && !hasDrafts;
+  const lastUserId = mainItems.findLast((item) => item.kind === 'user')?.id;
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -325,11 +356,11 @@ export function Transcript({ state, connection, loaded, commands = false, projec
         <ProjectPathContext value={projectPath}>
           <MessageScrollerProvider autoScroll defaultScrollPosition="end">
             <MessageScroller className="min-h-0 flex-1">
-              <MessageScrollerViewport>
+              <FollowingViewport lastUserId={lastUserId}>
                 <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-3 px-3 py-4">
                   {renderScope(MAIN, live, true)}
                 </MessageScrollerContent>
-              </MessageScrollerViewport>
+              </FollowingViewport>
               <MessageScrollerButton className="size-10" />
             </MessageScroller>
           </MessageScrollerProvider>
