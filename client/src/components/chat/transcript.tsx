@@ -192,16 +192,22 @@ function FollowingViewport({ lastUserId, children }: { lastUserId: string | unde
     seenUserId.current = lastUserId;
     scrollToEnd();
   }, [lastUserId, scrollToEnd]);
+  // Any wheel or touch stops the scroller following; one that leaves the view at the end may scroll nothing, so no scroll event would resume it.
+  const resumeAtEnd = (event: { currentTarget: HTMLDivElement }) => {
+    const viewport = event.currentTarget;
+    requestAnimationFrame(() => {
+      if (viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= FOLLOW_EDGE_PX) scrollToEnd();
+    });
+  };
   return (
     <MessageScrollerViewport
+      // While following, browser scroll anchoring lowers scrollTop when a group above collapses, and the scroller reads that as the user scrolling up.
+      className="[&:not([data-scrollable~=end])]:[overflow-anchor:none]"
       onWheel={(event) => {
-        // Any wheel stops the scroller following; one past the end scrolls nothing, so no scroll event would resume it.
-        if (event.deltaY <= 0) return;
-        const viewport = event.currentTarget;
-        requestAnimationFrame(() => {
-          if (viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= FOLLOW_EDGE_PX) scrollToEnd();
-        });
+        // An upward trackpad scroll starts with deltas under the edge; snapping back on those would block it.
+        if (event.deltaY > 0) resumeAtEnd(event);
       }}
+      onTouchEnd={resumeAtEnd}
     >
       {children}
     </MessageScrollerViewport>
