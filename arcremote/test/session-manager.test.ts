@@ -8,9 +8,9 @@ import type {
   SessionMessage,
 } from '@anthropic-ai/claude-agent-sdk';
 import { ResolveRequestBody } from '@arcremote/shared/api';
-import { getWebSession, insertWebSession, openDb } from '../src/db';
+import { getWebSession, insertWebSession, listClaudeUsageSamples, openDb, recordClaudeUsageSample } from '../src/db';
 import type { QueryFn } from '../src/session/live-session';
-import { claudeUsageResponse, SessionManager } from '../src/session/session-manager';
+import { claudeUsageResponse, claudeUsageSample, SessionManager } from '../src/session/session-manager';
 
 const SID = '22222222-2222-4222-8222-222222222222';
 const DIR = '/project';
@@ -446,4 +446,41 @@ test('claudeUsageResponse keeps only windows with a utilization and reports API-
     checkedAt: 1,
     error: null,
   });
+});
+
+test('usage history keeps a read only when a percent moved and drops reads older than five weeks', () => {
+  const db = openDb(':memory:');
+  const DAY = 24 * 60 * 60_000;
+  const read = (checkedAt: number, fiveHourPercent: number, weeklyPercent: number) => ({
+    checkedAt,
+    fiveHourPercent,
+    fiveHourResetsAt: null,
+    weeklyPercent,
+    weeklyResetsAt: null,
+  });
+  recordClaudeUsageSample(db, read(0, 10, 40));
+  recordClaudeUsageSample(db, read(1, 10, 40));
+  recordClaudeUsageSample(db, read(2, 12, 40));
+  expect(listClaudeUsageSamples(db).map((s) => s.checkedAt)).toEqual([0, 2]);
+  recordClaudeUsageSample(db, read(40 * DAY, 0, 41));
+  expect(listClaudeUsageSamples(db).map((s) => s.checkedAt)).toEqual([40 * DAY]);
+});
+
+test('claudeUsageSample takes the 5-hour and weekly windows and records nothing for an API-key account', () => {
+  const usage = {
+    subscription_type: 'max',
+    rate_limits_available: true,
+    rate_limits: {
+      five_hour: { utilization: 17, resets_at: '2026-01-01T05:00:00Z' },
+      seven_day: { utilization: 49, resets_at: null },
+    },
+  } as unknown as Parameters<typeof claudeUsageSample>[0];
+  expect(claudeUsageSample(usage, 1)).toEqual({
+    checkedAt: 1,
+    fiveHourPercent: 17,
+    fiveHourResetsAt: Date.parse('2026-01-01T05:00:00Z'),
+    weeklyPercent: 49,
+    weeklyResetsAt: null,
+  });
+  expect(claudeUsageSample({ ...usage, rate_limits_available: false }, 1)).toBeNull();
 });

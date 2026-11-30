@@ -1,13 +1,14 @@
 import type { ClaudeUsageResponse } from '@arcremote/shared/api';
 import { useQuery } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 import { getClaudeUsage, qk } from '@/api';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { SidebarMenuButton, SidebarMenuItem } from '@/components/ui/sidebar';
+import { SidebarMenuButton, SidebarMenuItem, useSidebar } from '@/components/ui/sidebar';
 import { cn } from '@/lib/utils';
 
 // arcremote caches a read for 5 minutes, so polling faster only returns the same answer.
-const USAGE_POLL_MS = 60_000;
+export const USAGE_POLL_MS = 60_000;
 const LOW_LEFT_PERCENT = 10;
 
 type UsageWindow = ClaudeUsageResponse['windows'][number];
@@ -104,6 +105,7 @@ export function ClaudeUsageWindows({ data, now }: { data: ClaudeUsageResponse; n
 /** A ring with what is left of the tightest Claude plan window; tapping it lists every window. */
 export function ClaudeUsage({ machineId, online }: { machineId: string; online: boolean }) {
   const [open, setOpen] = useState(false);
+  const { setOpenMobile } = useSidebar();
   const data = useClaudeUsage(machineId, online);
   if (data === undefined) return null;
 
@@ -135,6 +137,14 @@ export function ClaudeUsage({ machineId, online }: { machineId: string; online: 
             {data.plan !== null ? `${data.plan[0]?.toUpperCase()}${data.plan.slice(1)} plan · ` : ''}checked{' '}
             {new Date(data.checkedAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
           </p>
+          <Link
+            to="/m/$machineId/usage"
+            params={{ machineId }}
+            className="self-start py-1 underline-offset-2 hover:underline"
+            onClick={() => setOpenMobile(false)}
+          >
+            Usage history
+          </Link>
         </div>
       </CollapsibleContent>
     </Collapsible>

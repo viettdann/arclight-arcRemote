@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.0
+
+### Added
+
+- `GET /usage/history` returns the plan usage reads of the last five weeks (5-hour and weekly percent and reset time); arcremote reads usage every 5 to 10 minutes by itself and keeps a read only when a percent moved.
+
 ## 1.2.0
 
 ### Added

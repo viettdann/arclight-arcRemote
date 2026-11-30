@@ -20,6 +20,7 @@ export const ROUTES = {
     dirSearch: '/dirs/search',
     models: '/models',
     usage: '/usage',
+    usageHistory: '/usage/history',
     update: '/update',
     projects: '/projects',
     project: (pid: string) => `/projects/${seg(pid)}`,
@@ -132,6 +133,20 @@ export const ClaudeUsageResponse = z.object({
   error: z.string().nullable(),
 });
 export type ClaudeUsageResponse = z.infer<typeof ClaudeUsageResponse>;
+
+/** Plan usage reads, oldest first, kept only when a percent moved; about five weeks of them. */
+export const ClaudeUsageHistoryResponse = z.object({
+  samples: z.array(
+    z.object({
+      checkedAt: z.number(),
+      fiveHourPercent: z.number().nullable(),
+      fiveHourResetsAt: z.number().nullable(),
+      weeklyPercent: z.number().nullable(),
+      weeklyResetsAt: z.number().nullable(),
+    }),
+  ),
+});
+export type ClaudeUsageHistoryResponse = z.infer<typeof ClaudeUsageHistoryResponse>;
 
 /** The SDK's entry for whatever Claude Code runs when no model is passed. */
 export const DEFAULT_MODEL_VALUE = 'default';

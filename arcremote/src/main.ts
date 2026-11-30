@@ -6,7 +6,7 @@ import { type ClaudeManifest, ensureClaudeBin, sdkClaudeCodeVersion } from './cl
 import { loadConfig } from './config';
 import { getOrCreateMachineId, openDb } from './db';
 import { EMBEDDED_CLAUDE_MANIFEST, EMBEDDED_INSTALL_SCRIPT, embeddedText, syncInstallScript } from './embedded';
-import { SessionManager } from './session/session-manager';
+import { SessionManager, USAGE_TTL_MS } from './session/session-manager';
 import { TunnelClient } from './tunnel-client';
 import { applyUpdate, markArcremoteHealthy } from './update';
 import { arcremoteIsRelease, arcremoteTarget, arcremoteVersion } from './version';
@@ -186,6 +186,7 @@ async function start(): Promise<void> {
   }
 
   const idleTimer = setInterval(() => manager.closeIdle(), CLOSE_IDLE_EVERY_MS);
+  const usageTimer = setInterval(() => void manager.sampleUsage(), USAGE_TTL_MS);
 
   let stopping = false;
   async function shutdown(reason: string): Promise<void> {
@@ -193,6 +194,7 @@ async function start(): Promise<void> {
     stopping = true;
     console.log(`arcremote: ${reason}; stopping`);
     clearInterval(idleTimer);
+    clearInterval(usageTimer);
     try {
       await tunnel.stop();
       await manager.closeAll();

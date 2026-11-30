@@ -10,12 +10,14 @@ import {
 } from '@anthropic-ai/claude-agent-sdk';
 import type { ClaudeUsageResponse, PermissionMode, SessionRunState } from '@arcremote/shared/api';
 import {
+  type ArcremoteDb,
+  type ClaudeUsageSample,
   getKnownModels,
   getWebSession,
   insertWebSession,
   putKnownModels,
+  recordClaudeUsageSample,
   setWebSessionLastWrite,
-  type ArcremoteDb,
 } from '../db';
 import { loadHistory } from './history';
 import { LiveSession, type QueryFn, SessionError } from './live-session';
@@ -27,7 +29,7 @@ const IDLE_CLOSE_MS = 10 * 60_000;
 const COLD_GRACE_MS = 5_000;
 const PROBE_TIMEOUT_MS = 60_000;
 // Each read starts a Claude Code process, so viewers polling the ring share one read per window.
-const USAGE_TTL_MS = 5 * 60_000;
+export const USAGE_TTL_MS = 5 * 60_000;
 
 type ClaudeUsage = Awaited<ReturnType<Query['usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET']>>;
 type UsageWindow = { utilization: number | null; resets_at: string | null } | null | undefined;
@@ -40,20 +42,42 @@ const CLAUDE_USAGE_WINDOWS = [
   ['seven_day_oauth_apps', 'Weekly (OAuth apps)'],
 ] as const;
 
+/** A window's percent and reset time, or null when Claude Code reports no utilization for it. */
+function readUsageWindow(w: UsageWindow): { percent: number; resetsAt: number | null } | null {
+  if (!w || w.utilization === null) return null;
+  const at = w.resets_at === null ? Number.NaN : Date.parse(w.resets_at);
+  return { percent: w.utilization, resetsAt: Number.isNaN(at) ? null : at };
+}
+
 /** Keeps the windows Claude Code reports a utilization for, in plan order, then the model-scoped ones. */
 export function claudeUsageResponse(usage: ClaudeUsage, checkedAt: number): ClaudeUsageResponse {
   const limits = usage.rate_limits_available ? usage.rate_limits : null;
   const windows: ClaudeUsageResponse['windows'] = [];
   const add = (label: string, w: UsageWindow) => {
-    if (!w || w.utilization === null) return;
-    const at = w.resets_at === null ? Number.NaN : Date.parse(w.resets_at);
-    windows.push({ label, usedPercent: w.utilization, resetsAt: Number.isNaN(at) ? null : at });
+    const read = readUsageWindow(w);
+    if (read) windows.push({ label, usedPercent: read.percent, resetsAt: read.resetsAt });
   };
   if (limits) {
     for (const [key, label] of CLAUDE_USAGE_WINDOWS) add(label, limits[key]);
     for (const m of limits.model_scoped ?? []) add(`Weekly (${m.display_name})`, m);
   }
   return { available: limits !== null, plan: usage.subscription_type, windows, checkedAt, error: null };
+}
+
+/** The 5-hour and weekly windows of a read, or null for an account without plan limits. */
+export function claudeUsageSample(usage: ClaudeUsage, checkedAt: number): ClaudeUsageSample | null {
+  const limits = usage.rate_limits_available ? usage.rate_limits : null;
+  if (limits === null) return null;
+  const fiveHour = readUsageWindow(limits.five_hour);
+  const weekly = readUsageWindow(limits.seven_day);
+  if (!fiveHour && !weekly) return null;
+  return {
+    checkedAt,
+    fiveHourPercent: fiveHour?.percent ?? null,
+    fiveHourResetsAt: fiveHour?.resetsAt ?? null,
+    weeklyPercent: weekly?.percent ?? null,
+    weeklyResetsAt: weekly?.resetsAt ?? null,
+  };
 }
 
 export interface SessionManagerOptions {
@@ -139,7 +163,11 @@ export class SessionManager {
       q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET(),
     )
       .then(
-        (usage) => claudeUsageResponse(usage, Date.now()),
+        (usage) => {
+          const checkedAt = Date.now();
+          this.recordUsage(usage, checkedAt);
+          return claudeUsageResponse(usage, checkedAt);
+        },
         (error: unknown): ClaudeUsageResponse => ({
           available: false,
           plan: null,
@@ -156,6 +184,25 @@ export class SessionManager {
         this.probingUsage = undefined;
       });
     return this.probingUsage;
+  }
+
+  /** Reads usage on the machine's own timer so the history fills without a viewer; a machine without plan limits is not probed again. */
+  async sampleUsage(): Promise<void> {
+    const cached = this.cachedUsage;
+    if (cached && !cached.available && cached.error === null) return;
+    await this.usage();
+  }
+
+  private recordUsage(usage: ClaudeUsage, checkedAt: number): void {
+    const sample = claudeUsageSample(usage, checkedAt);
+    if (sample === null) return;
+    try {
+      recordClaudeUsageSample(this.db, sample);
+    } catch (error) {
+      this.logLine(
+        `arcremote-usage-history: could not record a sample: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
 
   /** Starts Claude Code without sending a message, runs one control request on it, and closes it. */

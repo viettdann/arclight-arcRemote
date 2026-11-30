@@ -2,6 +2,7 @@ import { readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type {
+  ClaudeUsageHistoryResponse,
   ClaudeUsageResponse,
   DirSearchResponse,
   DirsResponse,
@@ -11,6 +12,7 @@ import type {
 import { rankFileMatches } from '@arcremote/shared/file-rank';
 import { type Context, Hono } from 'hono';
 import type { AppDeps } from '../app';
+import { listClaudeUsageSamples } from '../db';
 import { listMatchingDirs, RipgrepUnavailableError, ripgrepAvailable } from '../ripgrep';
 import { resolveUserPath } from '../user-path';
 import { arcremoteTarget, arcremoteVersion } from '../version';
@@ -50,6 +52,10 @@ export function machineRoutes(deps: AppDeps): Hono {
   app.get('/models', async (c) => c.json((await deps.manager.models()) satisfies ModelsResponse));
 
   app.get('/usage', async (c) => c.json((await deps.manager.usage()) satisfies ClaudeUsageResponse));
+
+  app.get('/usage/history', (c) =>
+    c.json({ samples: listClaudeUsageSamples(deps.db) } satisfies ClaudeUsageHistoryResponse),
+  );
 
   app.get('/dirs', async (c) => {
     const path = resolveUserPath(c.req.query('path') || homedir());

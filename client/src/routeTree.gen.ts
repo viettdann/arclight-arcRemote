@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as MMachineIdRouteImport } from './routes/m.$machineId'
 import { Route as MMachineIdIndexRouteImport } from './routes/m.$machineId.index'
+import { Route as MMachineIdUsageRouteImport } from './routes/m.$machineId.usage'
 import { Route as MMachineIdPProjectIdNewRouteImport } from './routes/m.$machineId.p.$projectId.new'
 import { Route as MMachineIdPProjectIdSSessionIdRouteImport } from './routes/m.$machineId.p.$projectId.s.$sessionId'
 
@@ -36,6 +37,11 @@ const MMachineIdIndexRoute = MMachineIdIndexRouteImport.update({
   path: '/',
   getParentRoute: () => MMachineIdRoute,
 } as any)
+const MMachineIdUsageRoute = MMachineIdUsageRouteImport.update({
+  id: '/usage',
+  path: '/usage',
+  getParentRoute: () => MMachineIdRoute,
+} as any)
 const MMachineIdPProjectIdNewRoute = MMachineIdPProjectIdNewRouteImport.update({
   id: '/p/$projectId/new',
   path: '/p/$projectId/new',
@@ -52,6 +58,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/settings': typeof SettingsRoute
   '/m/$machineId': typeof MMachineIdRouteWithChildren
+  '/m/$machineId/usage': typeof MMachineIdUsageRoute
   '/m/$machineId/': typeof MMachineIdIndexRoute
   '/m/$machineId/p/$projectId/new': typeof MMachineIdPProjectIdNewRoute
   '/m/$machineId/p/$projectId/s/$sessionId': typeof MMachineIdPProjectIdSSessionIdRoute
@@ -59,6 +66,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/settings': typeof SettingsRoute
+  '/m/$machineId/usage': typeof MMachineIdUsageRoute
   '/m/$machineId': typeof MMachineIdIndexRoute
   '/m/$machineId/p/$projectId/new': typeof MMachineIdPProjectIdNewRoute
   '/m/$machineId/p/$projectId/s/$sessionId': typeof MMachineIdPProjectIdSSessionIdRoute
@@ -68,6 +76,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/settings': typeof SettingsRoute
   '/m/$machineId': typeof MMachineIdRouteWithChildren
+  '/m/$machineId/usage': typeof MMachineIdUsageRoute
   '/m/$machineId/': typeof MMachineIdIndexRoute
   '/m/$machineId/p/$projectId/new': typeof MMachineIdPProjectIdNewRoute
   '/m/$machineId/p/$projectId/s/$sessionId': typeof MMachineIdPProjectIdSSessionIdRoute
@@ -78,6 +87,7 @@ export interface FileRouteTypes {
     | '/'
     | '/settings'
     | '/m/$machineId'
+    | '/m/$machineId/usage'
     | '/m/$machineId/'
     | '/m/$machineId/p/$projectId/new'
     | '/m/$machineId/p/$projectId/s/$sessionId'
@@ -85,6 +95,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/settings'
+    | '/m/$machineId/usage'
     | '/m/$machineId'
     | '/m/$machineId/p/$projectId/new'
     | '/m/$machineId/p/$projectId/s/$sessionId'
@@ -93,6 +104,7 @@ export interface FileRouteTypes {
     | '/'
     | '/settings'
     | '/m/$machineId'
+    | '/m/$machineId/usage'
     | '/m/$machineId/'
     | '/m/$machineId/p/$projectId/new'
     | '/m/$machineId/p/$projectId/s/$sessionId'
@@ -134,6 +146,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof MMachineIdIndexRouteImport
       parentRoute: typeof MMachineIdRoute
     }
+    '/m/$machineId/usage': {
+      id: '/m/$machineId/usage'
+      path: '/usage'
+      fullPath: '/m/$machineId/usage'
+      preLoaderRoute: typeof MMachineIdUsageRouteImport
+      parentRoute: typeof MMachineIdRoute
+    }
     '/m/$machineId/p/$projectId/new': {
       id: '/m/$machineId/p/$projectId/new'
       path: '/p/$projectId/new'
@@ -152,12 +171,14 @@ declare module '@tanstack/react-router' {
 }
 
 interface MMachineIdRouteChildren {
+  MMachineIdUsageRoute: typeof MMachineIdUsageRoute
   MMachineIdIndexRoute: typeof MMachineIdIndexRoute
   MMachineIdPProjectIdNewRoute: typeof MMachineIdPProjectIdNewRoute
   MMachineIdPProjectIdSSessionIdRoute: typeof MMachineIdPProjectIdSSessionIdRoute
 }
 
 const MMachineIdRouteChildren: MMachineIdRouteChildren = {
+  MMachineIdUsageRoute: MMachineIdUsageRoute,
   MMachineIdIndexRoute: MMachineIdIndexRoute,
   MMachineIdPProjectIdNewRoute: MMachineIdPProjectIdNewRoute,
   MMachineIdPProjectIdSSessionIdRoute: MMachineIdPProjectIdSSessionIdRoute,

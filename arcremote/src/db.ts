@@ -4,14 +4,15 @@ import { mkdirSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import type { PermissionMode, Project } from '@arcremote/shared/api';
 import { randomId, randomMachineId } from '@arcremote/shared/tunnel';
-import { desc, eq, sql } from 'drizzle-orm';
+import { asc, desc, eq, lt, sql } from 'drizzle-orm';
 import { type BunSQLiteDatabase, drizzle } from 'drizzle-orm/bun-sqlite';
 import V1 from '../migrations/0000_init.sql' with { type: 'text' };
+import V2 from '../migrations/0001_create_claude_usage_samples.sql' with { type: 'text' };
 import * as schema from './schema';
-import { meta, projects, thinkingSummaries, webSessions } from './schema';
+import { claudeUsageSamples, meta, projects, thinkingSummaries, webSessions } from './schema';
 
 /** Ordered output of `drizzle-kit generate`; `PRAGMA user_version` counts how many have run. Append only. */
-export const MIGRATIONS: readonly string[] = [V1];
+export const MIGRATIONS: readonly string[] = [V1, V2];
 
 export type ArcremoteDb = BunSQLiteDatabase<typeof schema> & { $client: Database };
 
@@ -62,6 +63,25 @@ export function putKnownModels(db: ArcremoteDb, models: ModelInfo[]): void {
     .values({ key: KNOWN_MODELS_KEY, value })
     .onConflictDoUpdate({ target: meta.key, set: { value } })
     .run();
+}
+
+// The usage page looks back five weekly windows.
+const USAGE_SAMPLE_KEEP_MS = 36 * 24 * 60 * 60_000;
+
+export type ClaudeUsageSample = typeof claudeUsageSamples.$inferSelect;
+
+/** Keeps a read only when a percent moved since the last kept one, and drops reads past the page's reach. */
+export function recordClaudeUsageSample(db: ArcremoteDb, sample: ClaudeUsageSample): void {
+  const last = db.select().from(claudeUsageSamples).orderBy(desc(claudeUsageSamples.checkedAt)).limit(1).get();
+  if (last?.fiveHourPercent === sample.fiveHourPercent && last.weeklyPercent === sample.weeklyPercent) return;
+  db.insert(claudeUsageSamples).values(sample).onConflictDoNothing().run();
+  db.delete(claudeUsageSamples)
+    .where(lt(claudeUsageSamples.checkedAt, sample.checkedAt - USAGE_SAMPLE_KEEP_MS))
+    .run();
+}
+
+export function listClaudeUsageSamples(db: ArcremoteDb): ClaudeUsageSample[] {
+  return db.select().from(claudeUsageSamples).orderBy(asc(claudeUsageSamples.checkedAt)).all();
 }
 
 export function listProjects(db: ArcremoteDb): Project[] {

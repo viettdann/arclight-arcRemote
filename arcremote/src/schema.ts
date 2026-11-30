@@ -1,5 +1,5 @@
 import type { PermissionMode } from '@arcremote/shared/api';
-import { integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
 export const meta = sqliteTable('meta', {
   key: text('key').primaryKey(),
@@ -19,6 +19,14 @@ export const webSessions = sqliteTable('web_sessions', {
   model: text('model'),
   lastWriteMs: integer('last_write_ms'),
   createdAt: integer('created_at').notNull(),
+});
+
+export const claudeUsageSamples = sqliteTable('claude_usage_samples', {
+  checkedAt: integer('checked_at').primaryKey(),
+  fiveHourPercent: real('five_hour_percent'),
+  fiveHourResetsAt: integer('five_hour_resets_at'),
+  weeklyPercent: real('weekly_percent'),
+  weeklyResetsAt: integer('weekly_resets_at'),
 });
 
 export const thinkingSummaries = sqliteTable(
