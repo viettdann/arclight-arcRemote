@@ -1,5 +1,5 @@
 import type { PermissionMode } from '@arcremote/shared/api';
-import { integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { index, integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
 export const meta = sqliteTable('meta', {
   key: text('key').primaryKey(),
@@ -38,4 +38,16 @@ export const thinkingSummaries = sqliteTable(
     text: text('text').notNull(),
   },
   (table) => [primaryKey({ columns: [table.sessionId, table.messageId, table.blockIndex] })],
+);
+
+export const taskEvents = sqliteTable(
+  'task_events',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    sessionId: text('session_id').notNull(),
+    taskId: text('task_id').notNull(),
+    subtype: text('subtype').notNull(),
+    message: text('message', { mode: 'json' }).$type<Record<string, unknown>>().notNull(),
+  },
+  (table) => [index('task_events_session_id_idx').on(table.sessionId)],
 );

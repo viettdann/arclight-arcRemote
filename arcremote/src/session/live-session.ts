@@ -14,6 +14,7 @@ import type { PermissionMode, ResolveRequestBody, SessionRunState } from '@arcre
 import type { PendingRequest, RequestOutcome } from '@arcremote/shared/events';
 import {
   putKnownModels,
+  putTaskEvent,
   putThinkingSummary,
   setWebSessionModel,
   setWebSessionPermissionMode,
@@ -470,6 +471,13 @@ export class LiveSession {
       if (liveTasks !== this.liveTasks) this.activityAt = Date.now();
       this.liveTasks = liveTasks;
       this.listedTasks = message.tasks.length;
+    } else if (
+      message.subtype === 'task_started' ||
+      message.subtype === 'task_progress' ||
+      message.subtype === 'task_updated' ||
+      message.subtype === 'task_notification'
+    ) {
+      putTaskEvent(this.db, this.sessionId, message);
     } else if (message.subtype === 'commands_changed') {
       this.commands = message.commands;
     } else if (message.subtype === 'init') {

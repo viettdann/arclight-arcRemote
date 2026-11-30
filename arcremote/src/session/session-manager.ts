@@ -19,7 +19,7 @@ import {
   recordClaudeUsageSample,
   setWebSessionLastWrite,
 } from '../db';
-import { loadHistory } from './history';
+import { type HistoryReaders, loadHistory, sdkHistoryReaders } from './history';
 import { LiveSession, type QueryFn, SessionError } from './live-session';
 import { SessionLog } from './session-log';
 
@@ -96,6 +96,8 @@ export interface SessionManagerOptions {
     query?: QueryFn;
     getSessionMessages?: typeof getSessionMessages;
     getSessionInfo?: typeof getSessionInfo;
+    listSubagents?: HistoryReaders['listSubagents'];
+    getSubagentMessages?: HistoryReaders['getSubagentMessages'];
   };
 }
 
@@ -114,6 +116,7 @@ export class SessionManager {
   private readonly query: QueryFn;
   private readonly readMessages: typeof getSessionMessages;
   private readonly readInfo: typeof getSessionInfo;
+  private readonly readHistory: HistoryReaders;
 
   private readonly lives = new Map<string, LiveSession>();
   // One start per session id: every caller that arrives while it runs gets the same promise.
@@ -137,6 +140,11 @@ export class SessionManager {
     this.query = options.sdk?.query ?? query;
     this.readMessages = options.sdk?.getSessionMessages ?? getSessionMessages;
     this.readInfo = options.sdk?.getSessionInfo ?? getSessionInfo;
+    this.readHistory = {
+      getSessionMessages: this.readMessages,
+      listSubagents: options.sdk?.listSubagents ?? sdkHistoryReaders.listSubagents,
+      getSubagentMessages: options.sdk?.getSubagentMessages ?? sdkHistoryReaders.getSubagentMessages,
+    };
   }
 
   /** The models a new session can pick; before any process has reported them, one is started just to ask. */
@@ -365,7 +373,7 @@ export class SessionManager {
       // A session whose first process died before writing anything has no transcript to resume.
       if (info === undefined && !(await this.hasTranscript(dir, sessionId))) begin = 'create';
       else if (stale || !this.cold.has(sessionId)) {
-        history = await loadHistory(this.db, sessionId, dir, this.readMessages);
+        history = await loadHistory(this.db, sessionId, dir, this.readHistory);
       }
     }
 
@@ -427,7 +435,7 @@ export class SessionManager {
   }
 
   private async buildCold(dir: string, sessionId: string): Promise<SessionLog> {
-    const history = await loadHistory(this.db, sessionId, dir, this.readMessages);
+    const history = await loadHistory(this.db, sessionId, dir, this.readHistory);
     // `getSessionInfo` also answers undefined for a transcript without a summary, so it only decides for an empty one.
     if (history.length === 0 && !this.lives.has(sessionId) && (await this.readInfo(sessionId, { dir })) === undefined) {
       throw notFound();

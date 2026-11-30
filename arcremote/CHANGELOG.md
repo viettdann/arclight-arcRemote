@@ -4,6 +4,7 @@
 
 ### Added
 
+- A session read back from disk includes each subagent's own messages, scoped to the call that started it, and the last `task_started`, `task_progress`, `task_updated` and `task_notification` message of each task, so a reopened session still shows how its subagents, workflows and background commands ended; arcremote keeps those task messages per session, copies them with a fork and drops them with the session.
 - `GET /usage/history` returns the plan usage reads of the last five weeks (5-hour and weekly percent and reset time); arcremote reads usage every 5 to 10 minutes by itself and keeps a read only when a percent moved.
 
 ## 1.2.0

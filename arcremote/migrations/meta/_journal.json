@@ -15,6 +15,13 @@
       "when": 1796014056388,
       "tag": "0001_create_claude_usage_samples",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796019540418,
+      "tag": "0002_create_task_events",
+      "breakpoints": true
     }
   ]
 }

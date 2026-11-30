@@ -1,18 +1,19 @@
 import { Database } from 'bun:sqlite';
-import type { ModelInfo } from '@anthropic-ai/claude-agent-sdk';
+import type { ModelInfo, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { mkdirSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import type { PermissionMode, Project } from '@arcremote/shared/api';
 import { randomId, randomMachineId } from '@arcremote/shared/tunnel';
-import { asc, desc, eq, lt, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, lt, sql } from 'drizzle-orm';
 import { type BunSQLiteDatabase, drizzle } from 'drizzle-orm/bun-sqlite';
 import V1 from '../migrations/0000_init.sql' with { type: 'text' };
 import V2 from '../migrations/0001_create_claude_usage_samples.sql' with { type: 'text' };
+import V3 from '../migrations/0002_create_task_events.sql' with { type: 'text' };
 import * as schema from './schema';
-import { claudeUsageSamples, meta, projects, thinkingSummaries, webSessions } from './schema';
+import { claudeUsageSamples, meta, projects, taskEvents, thinkingSummaries, webSessions } from './schema';
 
 /** Ordered output of `drizzle-kit generate`; `PRAGMA user_version` counts how many have run. Append only. */
-export const MIGRATIONS: readonly string[] = [V1, V2];
+export const MIGRATIONS: readonly string[] = [V1, V2, V3];
 
 export type ArcremoteDb = BunSQLiteDatabase<typeof schema> & { $client: Database };
 
@@ -196,4 +197,51 @@ export function copyThinkingSummaries(db: ArcremoteDb, fromSessionId: string, to
 
 export function deleteThinkingSummaries(db: ArcremoteDb, sessionId: string): void {
   db.delete(thinkingSummaries).where(eq(thinkingSummaries.sessionId, sessionId)).run();
+}
+
+export type TaskEventMessage = Extract<
+  SDKMessage,
+  { type: 'system'; subtype: 'task_started' | 'task_progress' | 'task_updated' | 'task_notification' }
+>;
+
+/** Every `task_*` message but progress, which keeps only its latest, so a session read back from disk replays its tasks. */
+export function putTaskEvent(db: ArcremoteDb, sessionId: string, message: TaskEventMessage): void {
+  db.transaction((tx) => {
+    if (message.subtype === 'task_progress') {
+      tx.delete(taskEvents)
+        .where(
+          and(
+            eq(taskEvents.sessionId, sessionId),
+            eq(taskEvents.taskId, message.task_id),
+            eq(taskEvents.subtype, 'task_progress'),
+          ),
+        )
+        .run();
+    }
+    tx.insert(taskEvents)
+      .values({ sessionId, taskId: message.task_id, subtype: message.subtype, message: { ...message } })
+      .run();
+  });
+}
+
+export function listTaskEvents(db: ArcremoteDb, sessionId: string): Record<string, unknown>[] {
+  return db
+    .select({ message: taskEvents.message })
+    .from(taskEvents)
+    .where(eq(taskEvents.sessionId, sessionId))
+    .orderBy(asc(taskEvents.id))
+    .all()
+    .map((row) => row.message);
+}
+
+/** A fork keeps the tool-use ids its source's tasks are joined by. */
+export function copyTaskEvents(db: ArcremoteDb, fromSessionId: string, toSessionId: string): void {
+  db.run(
+    sql`INSERT INTO ${taskEvents} (session_id, task_id, subtype, message)
+        SELECT ${toSessionId}, task_id, subtype, message FROM ${taskEvents} WHERE session_id = ${fromSessionId} ORDER BY id`,
+  );
+}
+
+export function deleteTaskEvents(db: ArcremoteDb, sessionId: string): void {
+  db.delete(taskEvents).where(eq(taskEvents.sessionId, sessionId)).run();
 }

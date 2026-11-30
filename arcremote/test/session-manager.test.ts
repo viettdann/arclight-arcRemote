@@ -112,6 +112,8 @@ function setup(options: { exitOnClose?: boolean } = {}) {
       query,
       getSessionMessages: (async (_id: string, opts?: { limit?: number }) =>
         store.transcript.slice(0, opts?.limit ?? store.transcript.length)) as unknown as typeof getSessionMessages,
+      listSubagents: async () => [],
+      getSubagentMessages: async () => [],
       getSessionInfo: (async () =>
         store.lastModified === undefined
           ? undefined

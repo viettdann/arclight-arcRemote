@@ -2,8 +2,8 @@ import { expect, test } from 'bun:test';
 import type { SDKMessage, SessionMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { LogEvent } from '@arcremote/shared/events';
 import { initialSessionState, reduceSession, type SessionState } from '@arcremote/shared/session-reducer';
-import { openDb } from '../src/db';
-import { type GetSessionMessages, loadHistory } from '../src/session/history';
+import { openDb, putTaskEvent, type TaskEventMessage } from '../src/db';
+import { type HistoryReaders, loadHistory } from '../src/session/history';
 import { LiveSession, type QueryFn } from '../src/session/live-session';
 import { SessionLog } from '../src/session/session-log';
 import { eventStream } from '../src/session/sse';
@@ -255,7 +255,11 @@ test('an empty final thinking block is filled from its deltas and comes back thr
     stored('a-1', { type: 'thinking', thinking: '', signature: 'sig' }),
     stored('a-2', { type: 'text', text: 'Done.' }),
   ];
-  const read = (async () => transcript) as GetSessionMessages;
+  const read: HistoryReaders = {
+    getSessionMessages: async () => transcript,
+    listSubagents: async () => [],
+    getSubagentMessages: async () => [],
+  };
 
   const history = await loadHistory(db, SID, '/project', read);
   expect(history.map((entry) => entry.message)).toEqual([
@@ -263,4 +267,55 @@ test('an empty final thinking block is filled from its deltas and comes back thr
     { id: 'msg_1', role: 'assistant', content: [{ type: 'text', text: 'Done.' }] },
   ]);
   expect(await loadHistory(openDb(':memory:'), SID, '/project', read)).toEqual(transcript);
+});
+
+test('a session read back from disk keeps its subagents and how its tasks ended', async () => {
+  const db = openDb(':memory:');
+  const call = {
+    type: 'assistant',
+    uuid: 'a-1',
+    session_id: SID,
+    parent_tool_use_id: null,
+    parent_agent_id: null,
+    message: { id: 'msg_1', role: 'assistant', content: [{ type: 'tool_use', id: AGENT, name: 'Agent', input: {} }] },
+  } as SessionMessage;
+  const inner = (uuid: string, parent: string | null) =>
+    ({
+      type: 'assistant',
+      uuid,
+      session_id: SID,
+      parent_tool_use_id: parent,
+      parent_agent_id: null,
+      message: { id: `msg_${uuid}`, role: 'assistant', content: [{ type: 'text', text: uuid }] },
+    }) as SessionMessage;
+  const task = (fields: Record<string, unknown>) =>
+    putTaskEvent(db, SID, { type: 'system', task_id: 'a1', ...fields } as unknown as TaskEventMessage);
+  // Each patch of an update carries only what changed, and a resumed run's start carries no prompt.
+  task({ subtype: 'task_started', run_id: 'r1', tool_use_id: AGENT, prompt: 'Look', is_backgrounded: false });
+  task({ subtype: 'task_updated', run_id: 'r1', patch: { is_backgrounded: true } });
+  task({ subtype: 'task_updated', run_id: 'r1', patch: { status: 'completed' } });
+  task({ subtype: 'task_started', run_id: 'r2', tool_use_id: AGENT });
+  task({ subtype: 'task_notification', run_id: 'r2', status: 'failed', summary: 'Gave up' });
+  const read: HistoryReaders = {
+    getSessionMessages: async () => [call],
+    listSubagents: async () => ['a1'],
+    getSubagentMessages: async () => [inner('found', AGENT), inner('orphan', null)],
+  };
+
+  const history = await loadHistory(db, SID, '/project', read);
+  const state = history.reduce<SessionState>(
+    (acc, message, i) => reduceSession(acc, { type: 'history', seq: i + 1, message } as LogEvent),
+    initialSessionState,
+  );
+  expect(state.items.map((item) => [item.parentToolUseId, item.kind === 'text' ? item.text : item.kind])).toEqual([
+    [null, 'tool'],
+    [AGENT, 'found'],
+  ]);
+  expect(state.taskRuns.a1).toMatchObject({
+    toolUseId: AGENT,
+    prompt: 'Look',
+    backgrounded: true,
+    status: 'failed',
+    summary: 'Gave up',
+  });
 });

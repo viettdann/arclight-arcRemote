@@ -24,7 +24,9 @@ import { type Context, Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { AppDeps } from '../app';
 import {
+  copyTaskEvents,
   copyThinkingSummaries,
+  deleteTaskEvents,
   deleteThinkingSummaries,
   deleteWebSession,
   getProject,
@@ -214,6 +216,7 @@ export function sessionRoutes(deps: AppDeps): Hono {
       lastWriteMs: info?.lastModified ?? null,
     });
     copyThinkingSummaries(db, sid, fork.sessionId);
+    copyTaskEvents(db, sid, fork.sessionId);
     return c.json({ sessionId: fork.sessionId }, 201);
   });
 
@@ -248,6 +251,7 @@ export function sessionRoutes(deps: AppDeps): Hono {
     await deleteSession(sid, { dir: project.path });
     deleteWebSession(db, sid);
     deleteThinkingSummaries(db, sid);
+    deleteTaskEvents(db, sid);
     return c.json({ ok: true });
   });
 
