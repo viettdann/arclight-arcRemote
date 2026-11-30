@@ -43,7 +43,7 @@ function NewSessionPage() {
         />
       ) : (
         <>
-          <Transcript state={initialSessionState} connection="open" loaded />
+          <Transcript state={initialSessionState} connection="open" loaded tasks={[]} />
           <Composer
             // A draft belongs to one folder, so moving to another folder's new-session page starts from that folder's draft.
             key={projectId}

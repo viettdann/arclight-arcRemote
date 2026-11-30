@@ -22,12 +22,39 @@ export interface TasksPanelProps {
   tasks: BackgroundTask[];
 }
 
-function TaskRow({ machineId, projectId, sessionId, task }: Omit<TasksPanelProps, 'tasks'> & { task: BackgroundTask }) {
+interface StopTaskButtonProps {
+  machineId: string;
+  projectId: string;
+  sessionId: string;
+  taskId: string;
+  /** Shown beside the icon; without it the button is the icon alone. */
+  label?: string;
+  /** Names an icon-only button. */
+  ariaLabel?: string;
+}
+
+export function StopTaskButton({ machineId, projectId, sessionId, taskId, label, ariaLabel }: StopTaskButtonProps) {
   const stop = useMutation({
-    mutationFn: () => stopTask(machineId, projectId, sessionId, task.taskId),
+    mutationFn: () => stopTask(machineId, projectId, sessionId, taskId),
     onError: (error) =>
       toast.add({ type: 'error', title: 'Could not stop the task', description: errorMessage(error) }),
   });
+  return (
+    <Button
+      variant="outline"
+      size={label ? 'sm' : 'icon'}
+      className={label ? 'h-10 shrink-0 md:h-8' : 'size-10 shrink-0'}
+      aria-label={ariaLabel}
+      disabled={stop.isPending || stop.isSuccess}
+      onClick={() => stop.mutate()}
+    >
+      {stop.isPending ? <Loader2Icon className="animate-spin" /> : <SquareIcon />}
+      {label}
+    </Button>
+  );
+}
+
+function TaskRow({ machineId, projectId, sessionId, task }: Omit<TasksPanelProps, 'tasks'> & { task: BackgroundTask }) {
   const label = task.description || task.subagentType || task.taskType || 'Background task';
   return (
     <li className="flex min-w-0 items-center gap-2">
@@ -37,16 +64,13 @@ function TaskRow({ machineId, projectId, sessionId, task }: Omit<TasksPanelProps
           <TraceDescription className="hidden sm:inline">{task.subagentType ?? task.taskType}</TraceDescription>
         ) : null}
       </TraceLine>
-      <Button
-        variant="outline"
-        size="icon"
-        className="size-10 shrink-0"
-        aria-label={`Stop task: ${label}`}
-        disabled={stop.isPending || stop.isSuccess}
-        onClick={() => stop.mutate()}
-      >
-        {stop.isPending ? <Loader2Icon className="animate-spin" /> : <SquareIcon />}
-      </Button>
+      <StopTaskButton
+        machineId={machineId}
+        projectId={projectId}
+        sessionId={sessionId}
+        taskId={task.taskId}
+        ariaLabel={`Stop task: ${label}`}
+      />
     </li>
   );
 }

@@ -56,6 +56,30 @@ export interface BackgroundTask {
   ambient?: boolean;
 }
 
+export type TaskRunStatus = 'running' | 'completed' | 'failed' | 'stopped';
+
+/** One task as its `task_*` events describe it; kept after it ends, unlike the live `tasks` set. */
+export interface TaskRun {
+  taskId: string;
+  /** The SDK's id of the run shown; a resumed task gets a new one. */
+  runId?: string;
+  /** The call that started it, joining it to the transcript. */
+  toolUseId?: string;
+  taskType?: string;
+  description: string;
+  subagentType?: string;
+  workflowName?: string;
+  prompt?: string;
+  status: TaskRunStatus;
+  /** False while the spawning call blocks on it; set for agent and shell tasks only. */
+  backgrounded?: boolean;
+  /** The progress line while it runs, then the final summary. */
+  summary?: string;
+  error?: string;
+  usage?: { totalTokens: number; toolUses: number; durationMs: number };
+  ambient?: boolean;
+}
+
 export interface SessionState {
   items: TranscriptItem[];
   /** Keyed `<scope>:<message.id>:<index>`, scope being the parent tool-use id or `main`. */
@@ -64,6 +88,8 @@ export interface SessionState {
   requests: PendingRequest[];
   state: SessionRunState | null;
   tasks: BackgroundTask[];
+  /** Every task this log has seen start, by task id, in start order. */
+  taskRuns: Record<string, TaskRun>;
   commands: SlashCommand[];
   terminalCommands: string[];
   models: ModelInfo[];
@@ -83,6 +109,7 @@ export const initialSessionState: SessionState = {
   requests: [],
   state: null,
   tasks: [],
+  taskRuns: {},
   commands: [],
   terminalCommands: [],
   models: [],
@@ -332,6 +359,93 @@ function reduceResult(state: SessionState, id: string, message: Loose): SessionS
   return { ...cleared, items: [...cleared.items, item] };
 }
 
+function usageOf(value: unknown): TaskRun['usage'] {
+  if (!isObject(value)) return undefined;
+  const { total_tokens, tool_uses, duration_ms } = value;
+  if (typeof total_tokens !== 'number' || typeof tool_uses !== 'number' || typeof duration_ms !== 'number') {
+    return undefined;
+  }
+  return { totalTokens: total_tokens, toolUses: tool_uses, durationMs: duration_ms };
+}
+
+function runStatusOf(status: unknown): TaskRunStatus | undefined {
+  if (status === 'completed' || status === 'failed') return status;
+  if (status === 'stopped' || status === 'killed') return 'stopped';
+  if (status === 'running' || status === 'pending' || status === 'paused') return 'running';
+  return undefined;
+}
+
+function putTaskRun(state: SessionState, taskId: string, patch: Partial<TaskRun>): SessionState {
+  const prev = state.taskRuns[taskId];
+  const defined = Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined));
+  const run: TaskRun = { taskId, description: '', status: 'running', ...prev, ...defined };
+  return { ...state, taskRuns: { ...state.taskRuns, [taskId]: run } };
+}
+
+// The `task_*` edge events; `background_tasks_changed` stays a separate level signal the SDK says not to correlate with them.
+function reduceTaskEvent(state: SessionState, message: Loose): SessionState {
+  const taskId = str(message.task_id);
+  if (taskId === undefined || taskId === '') return state;
+  const runId = str(message.run_id);
+  const shown = state.taskRuns[taskId]?.runId;
+  // Run ids sort in the order the runs opened, so a frame naming an earlier run than the one shown is late.
+  if (runId !== undefined && shown !== undefined && runId < shown) return state;
+  const next = applyTaskEvent(state, taskId, message);
+  const run = next.taskRuns[taskId];
+  if (runId === undefined || run === undefined || run.runId === runId) return next;
+  return { ...next, taskRuns: { ...next.taskRuns, [taskId]: { ...run, runId } } };
+}
+
+function applyTaskEvent(state: SessionState, taskId: string, message: Loose): SessionState {
+  switch (message.subtype) {
+    case 'task_started': {
+      // A resumed run starts without the last run's outcome, but may carry no prompt of its own, so the earlier one stays.
+      const prev = state.taskRuns[taskId];
+      const base = prev
+        ? { ...state, taskRuns: { ...state.taskRuns, [taskId]: { ...prev, summary: undefined, error: undefined } } }
+        : state;
+      return putTaskRun(base, taskId, {
+        toolUseId: str(message.tool_use_id),
+        taskType: str(message.task_type),
+        description: str(message.description),
+        subagentType: str(message.subagent_type),
+        workflowName: str(message.workflow_name),
+        prompt: str(message.prompt),
+        backgrounded: typeof message.is_backgrounded === 'boolean' ? message.is_backgrounded : undefined,
+        ambient: message.ambient === true || message.skip_transcript === true ? true : undefined,
+        status: 'running',
+      });
+    }
+    case 'task_progress':
+      return putTaskRun(state, taskId, {
+        toolUseId: str(message.tool_use_id),
+        description: str(message.description),
+        subagentType: str(message.subagent_type),
+        summary: str(message.summary),
+        usage: usageOf(message.usage),
+      });
+    case 'task_updated': {
+      if (state.taskRuns[taskId] === undefined || !isObject(message.patch)) return state;
+      return putTaskRun(state, taskId, {
+        status: runStatusOf(message.patch.status),
+        description: str(message.patch.description),
+        error: str(message.patch.error),
+        backgrounded: typeof message.patch.is_backgrounded === 'boolean' ? message.patch.is_backgrounded : undefined,
+      });
+    }
+    case 'task_notification':
+      return putTaskRun(state, taskId, {
+        toolUseId: str(message.tool_use_id),
+        status: runStatusOf(message.status) ?? 'completed',
+        summary: str(message.summary),
+        usage: usageOf(message.usage),
+        ambient: message.ambient === true || message.skip_transcript === true ? true : undefined,
+      });
+    default:
+      return state;
+  }
+}
+
 function reduceSystem(state: SessionState, id: string, message: Loose): SessionState {
   switch (message.subtype) {
     case 'init': {
@@ -368,6 +482,11 @@ function reduceSystem(state: SessionState, id: string, message: Loose): SessionS
         })),
       };
     }
+    case 'task_started':
+    case 'task_progress':
+    case 'task_updated':
+    case 'task_notification':
+      return reduceTaskEvent(state, message);
     case 'commands_changed':
       return Array.isArray(message.commands) ? { ...state, commands: message.commands as SlashCommand[] } : state;
     case 'compact_boundary': {

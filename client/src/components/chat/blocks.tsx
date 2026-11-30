@@ -1,7 +1,6 @@
 import type { ToolResult, TranscriptImage } from '@arcremote/shared/session-reducer';
 import {
   ArchiveIcon,
-  BotIcon,
   BrainIcon,
   FilePenLineIcon,
   FileTextIcon,
@@ -43,15 +42,7 @@ import {
 import { useHighlightedCode } from '@/hooks/use-highlighted-code';
 import { type DiffLine, diffTextLines } from '@/lib/line-diff';
 import { cn } from '@/lib/utils';
-import {
-  type ActivityEntry,
-  activitySummary,
-  isEditTool,
-  isObject,
-  isSubagentTool,
-  questionAnswers,
-  str,
-} from './tool-activity';
+import { type ActivityEntry, activitySummary, isEditTool, isObject, questionAnswers, str } from './tool-activity';
 
 // Past this size a tool output is cut for display: one huge output must not make the whole transcript slow.
 const OUTPUT_CHAR_LIMIT = 20_000;
@@ -250,7 +241,7 @@ function OutputText({ text, className }: { text: string; className?: string }) {
   );
 }
 
-function OutputBlock({ result, title }: { result: ToolResult; title: string }) {
+export function OutputBlock({ result, title }: { result: ToolResult; title: string }) {
   const { text, images } = resultParts(result.content);
   return (
     <>
@@ -664,42 +655,6 @@ export const ToolBlock = memo(function ToolBlock({ name, input, result, running 
     </Trace>
   );
 });
-
-/** An `Agent`/`Task` call: `children` are the subagent's own blocks, already rendered by the transcript. */
-export function SubagentBlock({ name, input, result, running, children }: ToolProps & { children?: ReactNode }) {
-  const type = isObject(input) ? str(input.subagent_type) : undefined;
-  const description = isObject(input) ? str(input.description) : undefined;
-  const hasChildren = Array.isArray(children) ? children.length > 0 : Boolean(children);
-  // The subagent's own text already ends with its answer, so the result is shown only when it is all there is.
-  const showResult = result?.isError === true || !hasChildren;
-  const [open, setOpen] = useFollowOpen(running);
-  return (
-    <Trace>
-      <TraceCollapsible open={open} onOpenChange={setOpen}>
-        <TraceCollapsibleTrigger className={TRIGGER_CLASS}>
-          <TraceLine status={traceStatus(result, running)}>
-            <TraceIcon>
-              <BotIcon />
-            </TraceIcon>
-            <TraceTitle>
-              <span className="font-medium">{type ?? (isSubagentTool(name) ? 'Subagent' : name)}</span>
-              {description ? ` ${description}` : null}
-            </TraceTitle>
-          </TraceLine>
-        </TraceCollapsibleTrigger>
-        <TraceCollapsibleContent>
-          <div className="flex min-w-0 flex-col gap-3 text-foreground">
-            {hasChildren ? children : null}
-            {result && showResult ? <OutputBlock result={result} title={result.isError ? 'Error' : 'Result'} /> : null}
-            {!result && !hasChildren ? (
-              <p className="text-muted-foreground text-xs">{running ? 'Starting…' : 'No output was recorded.'}</p>
-            ) : null}
-          </div>
-        </TraceCollapsibleContent>
-      </TraceCollapsible>
-    </Trace>
-  );
-}
 
 /** The `advisor` call: its answer is encrypted for the model, so the row only says which model was consulted. */
 export function AdvisorBlock({ model, result, running }: { model?: string; result?: ToolResult; running: boolean }) {

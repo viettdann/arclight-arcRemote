@@ -21,13 +21,21 @@ import {
   parseDraftInput,
   QuestionBlock,
   ProjectPathContext,
-  SubagentBlock,
   TextBlock,
   ThinkingBlock,
   ToolBlock,
   UserBlock,
 } from './blocks';
-import { type ActivityEntry, ADVISOR_TOOL, isStandaloneTool, isSubagentTool, QUESTION_TOOL } from './tool-activity';
+import { draftTaskEntry, type TaskEntry } from './task-entries';
+import { ScopeRowsContext, TaskBlock } from './tasks-sheet';
+import {
+  type ActivityEntry,
+  ADVISOR_TOOL,
+  isStandaloneTool,
+  isSubagentTool,
+  QUESTION_TOOL,
+  WORKFLOW_TOOL,
+} from './tool-activity';
 
 const MAIN = 'main';
 
@@ -79,21 +87,24 @@ interface EntryBlockProps {
   draft?: Draft;
   result?: ToolResult;
   running: boolean;
-  /** The rendered blocks of the subagent this tool call started. */
-  nested?: ReactNode;
+  /** Set on a call shown as a task row: a subagent, a workflow, or any call with blocks of its own. */
+  task?: TaskEntry;
   /** The display name of the model the `advisor` tool consults, once known. */
   advisor?: string;
 }
 
 // One component for a streaming block and the item that replaces it, so a tool row the user opened stays open across the swap.
 // The reducer keeps an item's object identity across updates, so an unchanged block skips rendering entirely.
-const EntryBlock = memo(function EntryBlock({ item, draft, result, running, nested, advisor }: EntryBlockProps) {
+const EntryBlock = memo(function EntryBlock({ item, draft, result, running, task, advisor }: EntryBlockProps) {
   if (draft) {
     if (draft.type === 'text') return <TextBlock text={draft.text} streaming />;
     if (draft.type === 'thinking') return <ThinkingBlock text={draft.text} streaming />;
     const name = draft.name ?? 'tool';
     const input = parseDraftInput(draft.inputJson);
-    if (isSubagentTool(name)) return <SubagentBlock name={name} input={input} running />;
+    if (isSubagentTool(name) || name === WORKFLOW_TOOL) {
+      const key = draft.toolUseId ?? `${draft.messageId}:${draft.index}`;
+      return <TaskBlock entry={draftTaskEntry(key, name, input)} />;
+    }
     if (name === ADVISOR_TOOL) return <AdvisorBlock model={advisor} running />;
     if (name === QUESTION_TOOL) return <QuestionBlock input={input} running />;
     return <ToolBlock name={name} input={input} running />;
@@ -106,13 +117,7 @@ const EntryBlock = memo(function EntryBlock({ item, draft, result, running, nest
     case 'thinking':
       return <ThinkingBlock text={item.text} />;
     case 'tool':
-      if (nested !== undefined || isSubagentTool(item.name)) {
-        return (
-          <SubagentBlock name={item.name} input={item.input} result={result} running={running}>
-            {nested}
-          </SubagentBlock>
-        );
-      }
+      if (task) return <TaskBlock entry={task} />;
       if (item.name === ADVISOR_TOOL) return <AdvisorBlock model={advisor} result={result} running={running} />;
       if (item.name === QUESTION_TOOL) return <QuestionBlock input={item.input} result={result} running={running} />;
       return <ToolBlock name={item.name} input={item.input} result={result} running={running} />;
@@ -264,10 +269,23 @@ export interface TranscriptProps {
   commands?: boolean;
   /** The project folder; file paths under it show relative to it. */
   projectPath?: string | null;
+  /** From `taskEntries`; a call listed here and shown as a task row opens the tasks sheet. */
+  tasks: TaskEntry[];
+  /** Rendered where a subagent's own rows can be drawn: the tasks sheet. */
+  children?: ReactNode;
 }
 
-export function Transcript({ state, connection, loaded, commands = false, projectPath = null }: TranscriptProps) {
+export function Transcript({
+  state,
+  connection,
+  loaded,
+  commands = false,
+  projectPath = null,
+  tasks,
+  children,
+}: TranscriptProps) {
   const { items, drafts, toolResults } = state;
+  const tasksByCall = useMemo(() => new Map(tasks.map((task) => [task.key, task])), [tasks]);
   const index = useMemo(() => indexItems(items), [items]);
   const draftIndex = useMemo(() => indexDrafts(drafts), [drafts]);
   const live = state.state === 'running' || state.state === 'requires_action';
@@ -283,7 +301,8 @@ export function Transcript({ state, connection, loaded, commands = false, projec
     const result = toolResults[item.toolUseId];
     // Only an unanswered call of a turn in flight is running; one left unanswered by an interrupted turn is not.
     const running = result === undefined && live;
-    return { item, result, running, nested: renderScope(item.toolUseId, running, false) };
+    const task = tasksByCall.get(item.toolUseId);
+    return { item, result, running, task: task?.inline ? task : undefined };
   };
 
   const activityEntry = (entry: Entry): ActivityEntry => {
@@ -342,35 +361,40 @@ export function Transcript({ state, connection, loaded, commands = false, projec
   const empty = mainItems.length === 0 && !hasDrafts;
   const lastUserId = mainItems.findLast((item) => item.kind === 'user')?.id;
 
+  const scopeRows = (scope: string, scopeLive: boolean) => renderScope(scope, scopeLive, false);
+
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      {!loaded && connection === 'reconnecting' ? (
-        <div role="status" className="flex flex-1 items-center justify-center px-6 py-10 text-center">
-          <p className="max-w-sm text-muted-foreground text-sm">Could not load the conversation. Retrying…</p>
+    <ProjectPathContext value={projectPath}>
+      <ScopeRowsContext value={scopeRows}>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {!loaded && connection === 'reconnecting' ? (
+            <div role="status" className="flex flex-1 items-center justify-center px-6 py-10 text-center">
+              <p className="max-w-sm text-muted-foreground text-sm">Could not load the conversation. Retrying…</p>
+            </div>
+          ) : !loaded ? (
+            <TranscriptSkeleton />
+          ) : empty ? (
+            <PromptHint commands={commands} />
+          ) : (
+            <MessageScrollerProvider autoScroll defaultScrollPosition="end">
+              <MessageScroller className="min-h-0 flex-1">
+                <FollowingViewport lastUserId={lastUserId}>
+                  <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-3 px-3 py-4">
+                    {renderScope(MAIN, live, true)}
+                  </MessageScrollerContent>
+                </FollowingViewport>
+                <MessageScrollerButton className="size-10" />
+              </MessageScroller>
+            </MessageScrollerProvider>
+          )}
+          {loaded && connection === 'reconnecting' ? (
+            <div role="status" className="shrink-0 px-3 py-1.5 text-center text-muted-foreground text-xs">
+              Connection lost. Reconnecting…
+            </div>
+          ) : null}
         </div>
-      ) : !loaded ? (
-        <TranscriptSkeleton />
-      ) : empty ? (
-        <PromptHint commands={commands} />
-      ) : (
-        <ProjectPathContext value={projectPath}>
-          <MessageScrollerProvider autoScroll defaultScrollPosition="end">
-            <MessageScroller className="min-h-0 flex-1">
-              <FollowingViewport lastUserId={lastUserId}>
-                <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-3 px-3 py-4">
-                  {renderScope(MAIN, live, true)}
-                </MessageScrollerContent>
-              </FollowingViewport>
-              <MessageScrollerButton className="size-10" />
-            </MessageScroller>
-          </MessageScrollerProvider>
-        </ProjectPathContext>
-      )}
-      {loaded && connection === 'reconnecting' ? (
-        <div role="status" className="shrink-0 px-3 py-1.5 text-center text-muted-foreground text-xs">
-          Connection lost. Reconnecting…
-        </div>
-      ) : null}
-    </div>
+        {children}
+      </ScopeRowsContext>
+    </ProjectPathContext>
   );
 }

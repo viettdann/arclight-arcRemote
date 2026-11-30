@@ -1,10 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
-import { useEffect } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ApiError, errorMessage, listProjects, listSessions, qk } from '@/api';
 import { Composer } from '@/components/chat/composer';
 import { RequestCard } from '@/components/chat/request-card';
+import { taskEntries } from '@/components/chat/task-entries';
 import { TasksPanel } from '@/components/chat/tasks-panel';
+import { OpenTaskContext, type TaskSelection, TasksSheet, TasksSheetButton } from '@/components/chat/tasks-sheet';
 import { ChatNotFound, Transcript } from '@/components/chat/transcript';
 import { GitPanelButton } from '@/components/git-panel';
 import { PageHeader } from '@/components/page-header';
@@ -51,6 +53,18 @@ function SessionChat({ machineId, projectId, sessionId }: { machineId: string; p
   const requests = session?.kind === 'local' ? [] : state.requests;
   const commands = state.commands.some((command) => !state.terminalCommands.includes(command.name));
   const hasTasks = state.tasks.some((task) => !task.ambient);
+  const { items, toolResults, taskRuns, tasks } = state;
+  const runState = state.state;
+  const entries = useMemo(
+    () => taskEntries({ items, toolResults, taskRuns, tasks, state: runState }),
+    [items, toolResults, taskRuns, tasks, runState],
+  );
+  const [tasksOpen, setTasksOpen] = useState(false);
+  const [selection, setSelection] = useState<TaskSelection | null>(null);
+  const openTask = useCallback((key: string) => {
+    setSelection((prev) => ({ key, nonce: (prev?.nonce ?? 0) + 1 }));
+    setTasksOpen(true);
+  }, []);
 
   return (
     // A fixed height, not `flex-1`: the layout around the outlet grows with its content, and the transcript must scroll inside.
@@ -61,6 +75,15 @@ function SessionChat({ machineId, projectId, sessionId }: { machineId: string; p
         actions={
           notFound ? undefined : (
             <>
+              {entries.length > 0 ? (
+                <TasksSheetButton
+                  entries={entries}
+                  onClick={() => {
+                    setSelection(null);
+                    setTasksOpen(true);
+                  }}
+                />
+              ) : null}
               <GitPanelButton projectId={projectId} />
               {session ? (
                 <SessionActions
@@ -86,14 +109,25 @@ function SessionChat({ machineId, projectId, sessionId }: { machineId: string; p
           }
         />
       ) : (
-        <>
+        <OpenTaskContext value={openTask}>
           <Transcript
             state={state}
             connection={connection}
             loaded={loaded}
             commands={commands}
             projectPath={projectPath}
-          />
+            tasks={entries}
+          >
+            <TasksSheet
+              machineId={machineId}
+              projectId={projectId}
+              sessionId={sessionId}
+              entries={entries}
+              open={tasksOpen}
+              onOpenChange={setTasksOpen}
+              selection={selection}
+            />
+          </Transcript>
           {session && (hasTasks || requests.length > 0) ? (
             // An open question card caps its own height and keeps its footer in view, so the panel only gives way to the transcript.
             <div className="max-h-[35dvh] shrink-0 overflow-y-auto overscroll-contain px-3 pt-2 has-data-question-open:flex has-data-question-open:max-h-none has-data-question-open:min-h-0 has-data-question-open:shrink has-data-question-open:flex-col">
@@ -131,7 +165,7 @@ function SessionChat({ machineId, projectId, sessionId }: { machineId: string; p
               </Button>
             </div>
           ) : null}
-        </>
+        </OpenTaskContext>
       )}
     </div>
   );

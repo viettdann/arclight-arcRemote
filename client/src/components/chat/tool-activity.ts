@@ -10,6 +10,7 @@ export function str(value: unknown): string | undefined {
 
 export const ADVISOR_TOOL = 'advisor';
 export const QUESTION_TOOL = 'AskUserQuestion';
+export const WORKFLOW_TOOL = 'Workflow';
 
 const SUBAGENT_TOOLS = new Set(['Agent', 'Task']);
 const EDIT_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
@@ -24,7 +25,7 @@ export function isEditTool(name: string): boolean {
 
 /** A call the reader follows by itself, so it takes its own row instead of folding into an activity group. */
 export function isStandaloneTool(name: string): boolean {
-  return name === ADVISOR_TOOL || name === QUESTION_TOOL || isSubagentTool(name);
+  return name === ADVISOR_TOOL || name === QUESTION_TOOL || name === WORKFLOW_TOOL || isSubagentTool(name);
 }
 
 /** What one row of an activity group is, as far as the group's one-line summary needs to know. */

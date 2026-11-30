@@ -284,3 +284,72 @@ test('a message answering two calls attaches its patch to neither', () => {
   expect(state.toolResults.toolu_e?.patch).toBeUndefined();
   expect(state.toolResults.toolu_f?.patch).toBeUndefined();
 });
+
+function system(seq: number, fields: Record<string, unknown>): LogEvent {
+  return { seq, ...sdk({ type: 'system', uuid: `sys-task-${seq}`, ...fields }) } as LogEvent;
+}
+
+test('a task run outlives the live task set and keeps its outcome', () => {
+  const events = [
+    system(1, {
+      subtype: 'task_started',
+      task_id: 'a1',
+      tool_use_id: 'toolu_agent',
+      task_type: 'local_agent',
+      subagent_type: 'Explore',
+      description: 'Find callers',
+      prompt: 'Find every caller',
+    }),
+    system(2, {
+      subtype: 'background_tasks_changed',
+      tasks: [{ task_id: 'a1', task_type: 'local_agent', description: 'Find callers' }],
+    }),
+    system(3, {
+      subtype: 'task_progress',
+      task_id: 'a1',
+      description: 'Find callers',
+      usage: { total_tokens: 900, tool_uses: 3, duration_ms: 4000 },
+    }),
+    system(4, {
+      subtype: 'task_notification',
+      task_id: 'a1',
+      tool_use_id: 'toolu_agent',
+      status: 'failed',
+      output_file: '',
+      summary: 'Ran out of turns',
+    }),
+    system(5, { subtype: 'background_tasks_changed', tasks: [] }),
+  ];
+  const state = events.reduce(reduceSession, initialSessionState);
+  expect(state.tasks).toEqual([]);
+  expect(state.taskRuns.a1).toMatchObject({
+    toolUseId: 'toolu_agent',
+    subagentType: 'Explore',
+    prompt: 'Find every caller',
+    status: 'failed',
+    summary: 'Ran out of turns',
+    usage: { totalTokens: 900, toolUses: 3, durationMs: 4000 },
+  });
+});
+
+test('a resumed task runs again without its last outcome but keeps its prompt', () => {
+  const events = [
+    system(1, { subtype: 'task_started', task_id: 'a1', description: 'Review', prompt: 'Review the diff' }),
+    system(2, { subtype: 'task_updated', task_id: 'a1', patch: { status: 'killed', error: 'Stopped' } }),
+    system(3, { subtype: 'task_started', task_id: 'a1', description: 'Review' }),
+  ];
+  const state = events.reduce(reduceSession, initialSessionState);
+  expect(state.taskRuns.a1).toMatchObject({ status: 'running', prompt: 'Review the diff' });
+  expect(state.taskRuns.a1?.error).toBeUndefined();
+});
+
+test('a late frame from an earlier run does not end the run shown', () => {
+  const events = [
+    system(1, { subtype: 'task_started', task_id: 'a1', run_id: 'r1', description: 'Review' }),
+    system(2, { subtype: 'task_started', task_id: 'a1', run_id: 'r2', description: 'Review' }),
+    system(3, { subtype: 'task_notification', task_id: 'a1', run_id: 'r1', status: 'completed', summary: 'Old' }),
+  ];
+  const state = events.reduce(reduceSession, initialSessionState);
+  expect(state.taskRuns.a1).toMatchObject({ runId: 'r2', status: 'running' });
+  expect(state.taskRuns.a1?.summary).toBeUndefined();
+});
