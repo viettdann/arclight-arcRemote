@@ -16,7 +16,7 @@ import {
 import { formatTokens, OutputBlock, TextBlock } from './blocks';
 import type { TaskEntry, TaskEntryKind, TaskEntryStatus } from './task-entries';
 import { StopTaskButton } from './tasks-panel';
-import { isObject, str } from './tool-activity';
+import { formatDuration, isObject, str } from './tool-activity';
 
 /** Opens the tasks sheet at one entry, by its key. */
 export const OpenTaskContext = createContext<(key: string) => void>(() => {});
@@ -39,14 +39,6 @@ function TaskKindIcon({ kind }: { kind: TaskEntryKind }) {
   if (kind === 'workflow') return <WorkflowIcon />;
   if (kind === 'shell') return <TerminalIcon />;
   return <ListTodoIcon />;
-}
-
-function formatDuration(ms: number): string {
-  const seconds = Math.round(ms / 1000);
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
-  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
 /** Status, then what the run's usage says: shown beside the row in the chat and in the sheet. */

@@ -13,6 +13,9 @@ export const QUESTION_TOOL = 'AskUserQuestion';
 export const WORKFLOW_TOOL = 'Workflow';
 
 const SUBAGENT_TOOLS = new Set(['Agent', 'Task']);
+// `KillShell` and `BashOutput` are the older names; transcripts written before the rename still hold them.
+const TASK_STOP_TOOLS = ['TaskStop', 'KillShell'];
+const TASK_OUTPUT_TOOLS = ['TaskOutput', 'BashOutput'];
 const EDIT_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
 
 export function isSubagentTool(name: string): boolean {
@@ -38,8 +41,8 @@ export interface ActivityEntry {
 
 interface ActivityKind {
   tools: string[];
-  /** The input field naming what was acted on, so nine edits of one file count as one file. */
-  subject?: string;
+  /** The input fields naming what was acted on, first present wins, so nine edits of one file count as one file. */
+  subject?: string[];
   /** Put before the subjects' file names; a kind without one is only counted. */
   verb?: string;
   label: (count: number, one: boolean) => string;
@@ -48,21 +51,135 @@ interface ActivityKind {
 const ACTIVITY_KINDS: ActivityKind[] = [
   {
     tools: EDIT_TOOLS,
-    subject: 'file_path',
+    subject: ['file_path', 'notebook_path'],
     verb: 'edited',
     label: (n, one) => (one ? 'edited a file' : `edited ${n} files`),
   },
   { tools: ['Bash'], label: (n, one) => (one ? 'ran a command' : `ran ${n} commands`) },
-  { tools: ['Read'], subject: 'file_path', label: (n, one) => (one ? 'read a file' : `read ${n} files`) },
+  { tools: ['Read'], subject: ['file_path'], label: (n, one) => (one ? 'read a file' : `read ${n} files`) },
   { tools: ['Grep', 'Glob'], label: (n, one) => (one ? 'searched the code' : `searched the code ${n} times`) },
   {
     tools: ['WebSearch', 'WebFetch'],
     label: (n, one) => (one ? 'looked something up online' : `looked ${n} things up online`),
   },
+  {
+    tools: ['ScheduleWakeup', 'CronCreate', 'CronDelete', 'CronList'],
+    label: (n, one) => (one ? 'managed a schedule' : `managed schedules ${n} times`),
+  },
+  { tools: ['ToolSearch'], label: (n, one) => (one ? 'loaded tools' : `loaded tools ${n} times`) },
+  { tools: TASK_STOP_TOOLS, label: (n, one) => (one ? 'stopped a task' : `stopped ${n} tasks`) },
+  { tools: TASK_OUTPUT_TOOLS, label: (n, one) => (one ? 'checked a task' : `checked tasks ${n} times`) },
+  { tools: ['Monitor'], label: (n, one) => (one ? 'started a monitor' : `started ${n} monitors`) },
+  { tools: ['SendMessage'], label: (n, one) => (one ? 'messaged an agent' : `sent ${n} messages to agents`) },
 ];
 
 const PLURAL = new Intl.PluralRules('en');
 const NAMED_FILES = 3;
+
+export function formatDuration(ms: number): string {
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+// `/loop` passes these sentinels as the prompt; the CLI resolves them to its own instructions at fire time.
+const LOOP_SENTINELS = new Set(['<<autonomous-loop-dynamic>>', '<<autonomous-loop>>']);
+
+export interface ToolTitle {
+  verb: string;
+  /** Absent when the generic summary of the input fits. */
+  summary?: string;
+  /** A background task the call acts on; the row names it by the task's description when the transcript knows it. */
+  taskId?: string;
+  /** A field of the input worth reading in full, shown above the output. */
+  body?: { title: string; text: string; language?: string };
+}
+
+/** Splits `mcp__<server>__<tool>`; the server name may itself hold single underscores. */
+export function mcpToolName(name: string): { server: string; tool: string } | undefined {
+  const match = /^mcp__(.+?)__(.+)$/.exec(name);
+  return match?.[1] && match[2] ? { server: match[1], tool: match[2] } : undefined;
+}
+
+const NOTEBOOK_VERBS: Record<string, string> = { insert: 'Inserted cell', delete: 'Deleted cell' };
+
+/** Title and readable body of a tool whose input is not worth showing as JSON, or undefined for any other tool. */
+export function toolTitle(name: string, input: unknown): ToolTitle | undefined {
+  const loose = isObject(input) ? input : {};
+  if (name === 'ScheduleWakeup') {
+    if (loose.stop === true) return { verb: 'Stopped loop', summary: '' };
+    const delay = typeof loose.delaySeconds === 'number' ? `in ${formatDuration(loose.delaySeconds * 1000)}` : '';
+    const reason = str(loose.reason) ?? '';
+    return { verb: 'Scheduled wakeup', summary: [delay, reason].filter(Boolean).join(' · '), body: promptBody(loose) };
+  }
+  if (name === 'CronCreate') {
+    const verb = loose.recurring === false ? 'Scheduled once' : 'Scheduled';
+    return { verb, summary: str(loose.cron) ?? '', body: promptBody(loose) };
+  }
+  if (name === 'CronDelete') return { verb: 'Cancelled job', summary: str(loose.id) ?? '' };
+  if (name === 'CronList') return { verb: 'Listed jobs', summary: '' };
+  if (name === 'ToolSearch') {
+    const query = str(loose.query) ?? '';
+    if (query.startsWith('select:')) {
+      return { verb: 'Loaded tools', summary: query.slice('select:'.length).split(',').join(', ') };
+    }
+    return { verb: 'Searched tools', summary: query };
+  }
+  if (name === 'NotebookEdit') {
+    const mode = str(loose.edit_mode) ?? 'replace';
+    const source = str(loose.new_source);
+    const markdown = loose.cell_type === 'markdown';
+    return {
+      verb: NOTEBOOK_VERBS[mode] ?? 'Edited cell',
+      body:
+        mode === 'delete' || source === undefined
+          ? undefined
+          : { title: markdown ? 'Markdown' : 'Code', text: source, language: markdown ? 'markdown' : 'python' },
+    };
+  }
+  if (name === 'Monitor') {
+    const ws = isObject(loose.ws) ? str(loose.ws.url) : undefined;
+    const command = str(loose.command);
+    return {
+      verb: 'Monitor',
+      summary: str(loose.description) ?? ws ?? '',
+      body:
+        command !== undefined
+          ? { title: 'Command', text: command, language: 'bash' }
+          : ws !== undefined
+            ? { title: 'WebSocket', text: ws }
+            : undefined,
+    };
+  }
+  if (name === 'SendMessage') {
+    const to = str(loose.to) ?? '';
+    const message = str(loose.message) ?? '';
+    if (message === '' && loose.notify_when_idle === true) return { verb: 'Waiting on', summary: to };
+    const label = str(loose.summary) ?? message.split('\n', 1)[0] ?? '';
+    return {
+      verb: 'Messaged',
+      summary: [to, label].filter(Boolean).join(' · '),
+      body: message !== '' ? { title: 'Message', text: message } : undefined,
+    };
+  }
+  if (name === 'ListAgents') return { verb: 'Listed agents', summary: '' };
+  if (TASK_STOP_TOOLS.includes(name))
+    return { verb: 'Stopped task', taskId: str(loose.task_id) ?? str(loose.shell_id) };
+  if (TASK_OUTPUT_TOOLS.includes(name)) {
+    // `TaskOutput` blocks until the task ends unless told not to; `BashOutput` never blocks.
+    const waits = name === 'TaskOutput' && loose.block !== false;
+    return { verb: waits ? 'Waited for task' : 'Checked task', taskId: str(loose.task_id) ?? str(loose.bash_id) };
+  }
+  return undefined;
+}
+
+function promptBody(input: Record<string, unknown>): ToolTitle['body'] {
+  const prompt = str(input.prompt);
+  if (prompt === undefined) return undefined;
+  return { title: 'Prompt', text: LOOP_SENTINELS.has(prompt) ? 'Autonomous loop' : prompt };
+}
 
 export function activitySummary(entries: ActivityEntry[]): string {
   const parts: string[] = [];
@@ -72,7 +189,8 @@ export function activitySummary(entries: ActivityEntry[]): string {
     for (const entry of entries) {
       if (!kind.tools.includes(entry.name)) continue;
       counted.add(entry);
-      const subject = kind.subject !== undefined && isObject(entry.input) ? str(entry.input[kind.subject]) : undefined;
+      const input = entry.input;
+      const subject = isObject(input) ? kind.subject?.map((key) => str(input[key])).find(Boolean) : undefined;
       subjects.add(subject ?? entry);
     }
     if (subjects.size === 0) continue;

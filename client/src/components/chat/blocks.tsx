@@ -1,7 +1,10 @@
 import type { ToolResult, TranscriptImage } from '@arcremote/shared/session-reducer';
 import {
+  AlarmClockIcon,
   ArchiveIcon,
+  BlocksIcon,
   BrainIcon,
+  CircleStopIcon,
   FilePenLineIcon,
   FileTextIcon,
   GlobeIcon,
@@ -9,9 +12,14 @@ import {
   ListTreeIcon,
   MessageCircleQuestionMarkIcon,
   MessagesSquareIcon,
+  PlugIcon,
+  RadarIcon,
+  ScrollTextIcon,
   SearchIcon,
+  SendIcon,
   TerminalIcon,
   TriangleAlertIcon,
+  UsersIcon,
   WrenchIcon,
 } from 'lucide-react';
 import { createContext, memo, type ReactNode, use, useState } from 'react';
@@ -42,7 +50,17 @@ import {
 import { useHighlightedCode } from '@/hooks/use-highlighted-code';
 import { type DiffLine, diffTextLines } from '@/lib/line-diff';
 import { cn } from '@/lib/utils';
-import { type ActivityEntry, activitySummary, isEditTool, isObject, questionAnswers, str } from './tool-activity';
+import {
+  type ActivityEntry,
+  activitySummary,
+  isEditTool,
+  isObject,
+  mcpToolName,
+  questionAnswers,
+  str,
+  type ToolTitle,
+  toolTitle,
+} from './tool-activity';
 
 // Past this size a tool output is cut for display: one huge output must not make the whole transcript slow.
 const OUTPUT_CHAR_LIMIT = 20_000;
@@ -93,6 +111,7 @@ function resultParts(content: unknown): { text: string; images: string[] } {
   for (const block of content) {
     if (typeof block === 'string') texts.push(block);
     else if (isObject(block) && block.type === 'text') texts.push(str(block.text) ?? '');
+    else if (isObject(block) && block.type === 'tool_reference') texts.push(str(block.tool_name) ?? '');
     else if (isObject(block) && block.type === 'image' && isObject(block.source)) {
       const data = str(block.source.data);
       const url = str(block.source.url);
@@ -140,6 +159,8 @@ const TOOL_VERBS: Record<string, string> = {
 
 const FILE_EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write']);
 
+const SCHEDULE_TOOLS = new Set(['ScheduleWakeup', 'CronCreate', 'CronDelete', 'CronList']);
+
 // Past this many lines a diff is cut for display, like a tool output.
 const DIFF_LINE_LIMIT = 500;
 
@@ -149,6 +170,15 @@ function toolIcon(name: string): ReactNode {
   if (name === 'Grep' || name === 'Glob') return <SearchIcon />;
   if (name === 'WebSearch') return <GlobeIcon />;
   if (name === 'WebFetch') return <LinkIcon />;
+  if (SCHEDULE_TOOLS.has(name)) return <AlarmClockIcon />;
+  if (name === 'ToolSearch') return <BlocksIcon />;
+  if (name === 'NotebookEdit') return <FilePenLineIcon />;
+  if (name === 'Monitor') return <RadarIcon />;
+  if (name === 'SendMessage') return <SendIcon />;
+  if (name === 'ListAgents') return <UsersIcon />;
+  if (name === 'TaskStop' || name === 'KillShell') return <CircleStopIcon />;
+  if (name === 'TaskOutput' || name === 'BashOutput') return <ScrollTextIcon />;
+  if (mcpToolName(name)) return <PlugIcon />;
   return <WrenchIcon />;
 }
 
@@ -169,6 +199,9 @@ const SUMMARY_KEYS = [
 
 /** The folder of the project the transcript belongs to; file paths under it show relative to it. */
 export const ProjectPathContext = createContext<string | null>(null);
+
+/** Task id to the description of that background task, for rows that name a task only by id. */
+export const TaskNamesContext = createContext<ReadonlyMap<string, string>>(new Map());
 
 function relativePath(path: string, root: string | null): string {
   if (!root) return path;
@@ -372,10 +405,33 @@ function traceStatus(result: ToolResult | undefined, running: boolean): 'running
   return running ? 'running' : undefined;
 }
 
-function ToolDetails({ input, result, running, showInput }: Omit<ToolProps, 'name'> & { showInput: boolean }) {
+function ToolDetails({
+  input,
+  result,
+  running,
+  showInput,
+  body,
+}: Omit<ToolProps, 'name'> & { showInput: boolean; body?: ToolTitle['body'] }) {
   const json = showInput ? stringify(input) : '';
   return (
     <div className="flex min-w-0 flex-col gap-2 text-foreground">
+      {body ? (
+        <CodeBlock size="sm">
+          <CodeBlockHeader>
+            <CodeBlockTitle>{body.title}</CodeBlockTitle>
+            <CodeBlockActions>
+              <CodeBlockCopyButton value={body.text} className={COPY_HIT_AREA} />
+            </CodeBlockActions>
+          </CodeBlockHeader>
+          {body.language ? (
+            <CodeBlockContent wrap className="max-h-64">
+              <HighlightedLines value={body.text} language={body.language} />
+            </CodeBlockContent>
+          ) : (
+            <OutputText text={body.text} className="whitespace-pre-wrap" />
+          )}
+        </CodeBlock>
+      ) : null}
       {showInput ? (
         <CodeBlock size="sm">
           <CodeBlockHeader>
@@ -615,10 +671,17 @@ export const ToolBlock = memo(function ToolBlock({ name, input, result, running 
   const displayPath = useDisplayPath();
   if (FILE_EDIT_TOOLS.has(name)) return <FileEditBlock name={name} input={input} result={result} running={running} />;
   const terminal = name === 'Bash';
-  const verb = TOOL_VERBS[name];
+  const titled = toolTitle(name, input);
+  const verb = titled?.verb ?? TOOL_VERBS[name];
+  const mcp = mcpToolName(name);
+  const taskNames = use(TaskNamesContext);
+  const taskName = titled?.taskId !== undefined ? (taskNames.get(titled.taskId) ?? titled.taskId) : undefined;
   // A command's description says what it is for; the command itself is one click away.
   const summary =
-    (terminal && isObject(input) ? str(input.description) : undefined) ?? inputSummary(name, input, displayPath);
+    taskName ??
+    titled?.summary ??
+    (terminal && isObject(input) ? str(input.description) : undefined) ??
+    inputSummary(name, input, displayPath);
   const line = (
     <TraceLine status={traceStatus(result, running)}>
       <TraceIcon>{terminal ? <TerminalIcon /> : toolIcon(name)}</TraceIcon>
@@ -629,7 +692,14 @@ export const ToolBlock = memo(function ToolBlock({ name, input, result, running 
           isEditTool(name) && !result?.isError && 'text-foreground',
         )}
       >
-        <span className="shrink-0 font-medium">{verb ?? name}</span>
+        {mcp && verb === undefined ? (
+          <span className="shrink-0">
+            <span className="text-muted-foreground">{mcp.server} · </span>
+            <span className="font-medium">{mcp.tool}</span>
+          </span>
+        ) : (
+          <span className="shrink-0 font-medium">{verb ?? name}</span>
+        )}
         {name === 'Read' ? (
           <PathLabel path={summary + readRange(input, result)} />
         ) : summary !== '' ? (
@@ -648,7 +718,13 @@ export const ToolBlock = memo(function ToolBlock({ name, input, result, running 
           {terminal ? (
             <TerminalBlock input={input} result={result} running={running} />
           ) : (
-            <ToolDetails input={input} result={result} running={running} showInput={verb === undefined} />
+            <ToolDetails
+              input={input}
+              result={result}
+              running={running}
+              showInput={verb === undefined}
+              body={titled?.body}
+            />
           )}
         </TraceCollapsibleContent>
       </TraceCollapsible>

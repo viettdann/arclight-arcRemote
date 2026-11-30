@@ -21,6 +21,7 @@ import {
   parseDraftInput,
   QuestionBlock,
   ProjectPathContext,
+  TaskNamesContext,
   TextBlock,
   ThinkingBlock,
   ToolBlock,
@@ -286,6 +287,11 @@ export function Transcript({
 }: TranscriptProps) {
   const { items, drafts, toolResults } = state;
   const tasksByCall = useMemo(() => new Map(tasks.map((task) => [task.key, task])), [tasks]);
+  const taskNames = useMemo(
+    () =>
+      new Map(tasks.flatMap((task) => (task.run ? [[task.run.taskId, task.description || task.title] as const] : []))),
+    [tasks],
+  );
   const index = useMemo(() => indexItems(items), [items]);
   const draftIndex = useMemo(() => indexDrafts(drafts), [drafts]);
   const live = state.state === 'running' || state.state === 'requires_action';
@@ -365,36 +371,38 @@ export function Transcript({
 
   return (
     <ProjectPathContext value={projectPath}>
-      <ScopeRowsContext value={scopeRows}>
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {!loaded && connection === 'reconnecting' ? (
-            <div role="status" className="flex flex-1 items-center justify-center px-6 py-10 text-center">
-              <p className="max-w-sm text-muted-foreground text-sm">Could not load the conversation. Retrying…</p>
-            </div>
-          ) : !loaded ? (
-            <TranscriptSkeleton />
-          ) : empty ? (
-            <PromptHint commands={commands} />
-          ) : (
-            <MessageScrollerProvider autoScroll defaultScrollPosition="end">
-              <MessageScroller className="min-h-0 flex-1">
-                <FollowingViewport lastUserId={lastUserId}>
-                  <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-3 px-3 py-4">
-                    {renderScope(MAIN, live, true)}
-                  </MessageScrollerContent>
-                </FollowingViewport>
-                <MessageScrollerButton className="size-10" />
-              </MessageScroller>
-            </MessageScrollerProvider>
-          )}
-          {loaded && connection === 'reconnecting' ? (
-            <div role="status" className="shrink-0 px-3 py-1.5 text-center text-muted-foreground text-xs">
-              Connection lost. Reconnecting…
-            </div>
-          ) : null}
-        </div>
-        {children}
-      </ScopeRowsContext>
+      <TaskNamesContext value={taskNames}>
+        <ScopeRowsContext value={scopeRows}>
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            {!loaded && connection === 'reconnecting' ? (
+              <div role="status" className="flex flex-1 items-center justify-center px-6 py-10 text-center">
+                <p className="max-w-sm text-muted-foreground text-sm">Could not load the conversation. Retrying…</p>
+              </div>
+            ) : !loaded ? (
+              <TranscriptSkeleton />
+            ) : empty ? (
+              <PromptHint commands={commands} />
+            ) : (
+              <MessageScrollerProvider autoScroll defaultScrollPosition="end">
+                <MessageScroller className="min-h-0 flex-1">
+                  <FollowingViewport lastUserId={lastUserId}>
+                    <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-3 px-3 py-4">
+                      {renderScope(MAIN, live, true)}
+                    </MessageScrollerContent>
+                  </FollowingViewport>
+                  <MessageScrollerButton className="size-10" />
+                </MessageScroller>
+              </MessageScrollerProvider>
+            )}
+            {loaded && connection === 'reconnecting' ? (
+              <div role="status" className="shrink-0 px-3 py-1.5 text-center text-muted-foreground text-xs">
+                Connection lost. Reconnecting…
+              </div>
+            ) : null}
+          </div>
+          {children}
+        </ScopeRowsContext>
+      </TaskNamesContext>
     </ProjectPathContext>
   );
 }
