@@ -638,6 +638,8 @@ function Changes({
   const [amend, setAmend] = useState(false);
   const messageKey = `arcremote.commit.${machineId}.${projectId}`;
   const [message, setMessage] = useStoredState(messageKey, '');
+  // The box's text from before amending was switched on, put back when it is switched off; null while off.
+  const draftBeforeAmend = useRef<string | null>(null);
 
   // A path that left the status (committed or reverted elsewhere) must not ride along in the next commit.
   const selected = checked.filter((path) => files.some((file) => file.path === path));
@@ -652,15 +654,39 @@ function Changes({
       setChecked([]);
       setExpanded(null);
       setAmend(false);
+      draftBeforeAmend.current = null;
       toast.add({ type: 'success', title: amend ? 'Amended' : 'Committed', description: result.hash.slice(0, 10) });
       return queryClient.invalidateQueries({ queryKey: qk.git(machineId, projectId) });
     },
   });
-  // The last commit's whole message, put in the box when amending is switched on over an empty one.
+  // The last commit's whole message, put in the box when amending is switched on.
   const headMessage = useMutation({
     mutationFn: () => gitHeadMessage(machineId, projectId),
-    onSuccess: (result) => setMessage((current) => (current.trim() === '' ? (result.message ?? '') : current)),
+    onSuccess: (result) => {
+      // Amending may have been switched off before the reply landed.
+      if (draftBeforeAmend.current === null || result.message === null) return;
+      setMessage(result.message);
+    },
   });
+  // Shares the cache of the Recent commits list below.
+  const log = useQuery({
+    queryKey: qk.gitLog(machineId, projectId),
+    queryFn: () => gitLog(machineId, projectId),
+    enabled: canAct,
+  });
+  const hasHeadCommit = (log.data?.length ?? 0) > 0;
+
+  const switchAmend = (on: boolean) => {
+    if (on === amend) return;
+    setAmend(on);
+    if (on) {
+      draftBeforeAmend.current = message;
+      headMessage.mutate();
+    } else {
+      setMessage(draftBeforeAmend.current ?? '');
+      draftBeforeAmend.current = null;
+    }
+  };
 
   // Amending needs no file: it then rewrites the message alone.
   const ready = message.trim() !== '' && (amend || selected.length > 0);
@@ -747,17 +773,36 @@ function Changes({
             </label>
           ) : null}
           {canAct ? (
-            <label className="flex min-h-10 items-center gap-3 pl-3 text-sm">
-              <Checkbox
-                checked={amend}
-                disabled={locked}
-                onCheckedChange={(on) => {
-                  setAmend(on);
-                  if (on) headMessage.mutate();
-                }}
-              />
-              Amend the last commit
-            </label>
+            <div className="flex flex-wrap items-center gap-x-4 pl-3">
+              <label className="flex min-h-10 cursor-pointer items-center gap-2 text-sm">
+                <input
+                  type="radio"
+                  name={`commit-mode-${projectId}`}
+                  checked={!amend}
+                  disabled={locked}
+                  onChange={() => switchAmend(false)}
+                  className="accent-primary"
+                />
+                New commit
+              </label>
+              <label
+                className={cn(
+                  'flex min-h-10 cursor-pointer items-center gap-2 text-sm',
+                  !hasHeadCommit && 'pointer-events-none opacity-50',
+                )}
+                title={hasHeadCommit ? undefined : 'No commit to amend'}
+              >
+                <input
+                  type="radio"
+                  name={`commit-mode-${projectId}`}
+                  checked={amend}
+                  disabled={locked || !hasHeadCommit}
+                  onChange={() => switchAmend(true)}
+                  className="accent-primary"
+                />
+                Amend last commit
+              </label>
+            </div>
           ) : null}
           <Textarea
             value={message}
@@ -766,6 +811,9 @@ function Changes({
             aria-label="Commit message"
             disabled={commit.isPending}
           />
+          {amend ? (
+            <p className="text-muted-foreground text-xs">Message pre-filled from last commit. Edit as needed.</p>
+          ) : null}
           {commit.isError ? (
             <p role="alert" className="break-words text-destructive text-sm">
               {errorMessage(commit.error)}
