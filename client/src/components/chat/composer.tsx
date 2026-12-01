@@ -427,14 +427,24 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
     };
   }, [sessionId, storageKey]);
 
-  useEffect(
-    () => () => {
-      // A write still waiting on its timer would be lost with the component, so it happens now.
+  useEffect(() => {
+    // A write still waiting on its timer would be lost with the component or a killed tab, so it happens now.
+    const flush = () => {
       if (!draftClosed.current) writeDraft(storageKey, latest.current, imagesLoadedRef.current);
+    };
+    // Mobile browsers often skip `pagehide` when the user only switches apps, and may kill the tab after.
+    const onHidden = () => {
+      if (document.visibilityState === 'hidden') flush();
+    };
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', onHidden);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', onHidden);
+      flush();
       revoke(latest.current.images);
-    },
-    [storageKey],
-  );
+    };
+  }, [storageKey]);
 
   // No stream event follows a change on a session that is not live, so the answer of the call is shown until one does.
   const sessions = useQuery({
