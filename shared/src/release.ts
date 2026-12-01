@@ -64,6 +64,8 @@ export const UpdateArcremoteErrorCode = z.enum([
   'download_failed',
   'size_mismatch',
   'checksum_mismatch',
+  'upgrade_refused',
+  'turns_running',
 ]);
 export type UpdateArcremoteErrorCode = z.infer<typeof UpdateArcremoteErrorCode>;
 

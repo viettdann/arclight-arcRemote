@@ -1,0 +1,108 @@
+import { MACHINES_CHANGED, ROUTES, SESSIONS_CHANGED, SessionsChangedData } from '@arcremote/shared/api';
+import { type QueryClient, type QueryKey, useQueryClient } from '@tanstack/react-query';
+import { useEffect } from 'react';
+import { isSessionListKey, machinePath, qk } from '@/api';
+
+const FLUSH_MS = 300;
+const RETRY_MS = [1_000, 2_000, 5_000, 10_000];
+// An arcremote older than its `/events` route never opens the stream, so its lists are refreshed on this beat instead.
+const REFRESH_WHILE_DOWN_MS = 10_000;
+
+type KeyFor = (data: string) => QueryKey | null;
+
+// Events carry no rows: they mark queries stale, and TanStack Query refetches the ones on screen.
+function openChangeStream(
+  qc: QueryClient,
+  url: string,
+  listeners: Record<string, KeyFor>,
+  onOpen: () => void,
+): () => void {
+  const pending = new Map<string, QueryKey>();
+  let flushTimer: ReturnType<typeof setTimeout> | undefined;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let downTimer: ReturnType<typeof setInterval> | undefined;
+  let source: EventSource | null = null;
+  let attempts = 0;
+  let stopped = false;
+
+  // Batched per key without cancelling in-flight fetches, so a burst of events refetches once.
+  const flush = () => {
+    flushTimer = undefined;
+    for (const queryKey of pending.values()) void qc.invalidateQueries({ queryKey }, { cancelRefetch: false });
+    pending.clear();
+  };
+
+  const connect = () => {
+    const es = new EventSource(url);
+    source = es;
+    // Every open, the first included, and cancelling a fetch in flight: it may predate the subscription.
+    es.onopen = () => {
+      attempts = 0;
+      clearInterval(downTimer);
+      downTimer = undefined;
+      onOpen();
+    };
+    for (const [event, keyFor] of Object.entries(listeners)) {
+      es.addEventListener(event, (message: MessageEvent<string>) => {
+        const key = keyFor(message.data);
+        if (key === null) return;
+        pending.set(JSON.stringify(key), key);
+        flushTimer ??= setTimeout(flush, FLUSH_MS);
+      });
+    }
+    es.onerror = () => {
+      // CONNECTING means the browser retries by itself; CLOSED means an HTTP error made it give up.
+      if (stopped || es.readyState !== EventSource.CLOSED) return;
+      es.close();
+      downTimer ??= setInterval(onOpen, REFRESH_WHILE_DOWN_MS);
+      retryTimer = setTimeout(connect, RETRY_MS[Math.min(attempts, RETRY_MS.length - 1)]);
+      attempts += 1;
+    };
+  };
+
+  connect();
+  return () => {
+    stopped = true;
+    clearTimeout(flushTimer);
+    clearTimeout(retryTimer);
+    clearInterval(downTimer);
+    source?.close();
+  };
+}
+
+function sessionListKey(machineId: string, data: string): QueryKey | null {
+  try {
+    const parsed = SessionsChangedData.safeParse(JSON.parse(data));
+    return parsed.success ? qk.sessions(machineId, parsed.data.projectId) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Keeps `qk.machines` current from the server's event stream; mount once for the whole app. */
+export function useMachineListEvents(): void {
+  const qc = useQueryClient();
+  useEffect(
+    () =>
+      openChangeStream(qc, ROUTES.events, { [MACHINES_CHANGED]: () => qk.machines }, () => {
+        void qc.invalidateQueries({ queryKey: qk.machines });
+      }),
+    [qc],
+  );
+}
+
+/** Keeps a machine's `qk.sessions` lists current from its event stream; null while the machine is offline opens nothing. */
+export function useSessionListEvents(machineId: string | null): void {
+  const qc = useQueryClient();
+  useEffect(() => {
+    if (machineId === null) return;
+    return openChangeStream(
+      qc,
+      machinePath(machineId, ROUTES.machine.machineEvents),
+      { [SESSIONS_CHANGED]: (data) => sessionListKey(machineId, data) },
+      () => {
+        void qc.invalidateQueries({ predicate: isSessionListKey(machineId) });
+      },
+    );
+  }, [qc, machineId]);
+}

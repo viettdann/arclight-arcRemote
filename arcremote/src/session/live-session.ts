@@ -6,20 +6,24 @@ import type {
   PermissionUpdate,
   Query,
   SDKMessage,
+  SDKRateLimitInfo,
   SDKUserMessage,
   SlashCommand,
   query as sdkQuery,
 } from '@anthropic-ai/claude-agent-sdk';
 import type { PermissionMode, ResolveRequestBody, SessionRunState } from '@arcremote/shared/api';
-import type { PendingRequest, RequestOutcome } from '@arcremote/shared/events';
+import type { McpServerFailure, PendingRequest, RequestOutcome } from '@arcremote/shared/events';
+import { claudeChildEnv, claudeOwner, CLAUDE_OWNER_ENV } from '../child-env';
 import {
   putKnownModels,
   putTaskEvent,
   putThinkingSummary,
   setWebSessionModel,
   setWebSessionPermissionMode,
+  setWebSessionTurnOpen,
   type ArcremoteDb,
 } from '../db';
+import { findPidsByEnv, stopPids } from '../proc';
 import type { SessionLog } from './session-log';
 import { ThinkingTracker } from './thinking';
 
@@ -49,6 +53,11 @@ export interface LiveSessionOptions {
   claudeBin?: string;
   clientApp: string;
   query: QueryFn;
+  /** The machine id, tagged on Claude Code and its tools so they can be found and stopped with the session. */
+  machineId: string;
+  onRateLimit?: (info: SDKRateLimitInfo) => void;
+  /** Called when what the session list shows of this session changes: run state, an open request, a finished turn. */
+  onChange?: () => void;
   logLine?: (line: string) => void;
 }
 
@@ -92,6 +101,11 @@ class InputQueue implements AsyncIterable<SDKUserMessage> {
 }
 
 const CLOSE_WAIT_MS = 5_000;
+const INTERRUPT_WAIT_MS = 5_000;
+// How long processes a session started get after a SIGTERM before SIGKILL.
+const STOP_GRACE_MS = 3_000;
+const MCP_CONNECT_WAIT_MS = 30_000;
+const MCP_POLL_MS = 1_000;
 
 // The SDK has no option to silence this; `canUseTool` must stay set because the mode can leave bypass mid-session.
 const CAN_USE_TOOL_SHADOWED = 'CLAUDE_SDK_CAN_USE_TOOL_SHADOWED';
@@ -102,6 +116,16 @@ process.emitWarning = ((warning: string | Error, ...rest: unknown[]) => {
   if (code === CAN_USE_TOOL_SHADOWED && String(warning).includes("'bypassPermissions'")) return;
   emitWarning(warning, ...rest);
 }) as typeof process.emitWarning;
+
+/** The error result for a turn that ended without one because its process was stopped; synthetic, so it carries no uuid or session id yet. */
+export function turnCutOffResult(): Record<string, unknown> {
+  return {
+    type: 'result',
+    subtype: 'error_during_execution',
+    is_error: true,
+    errors: ['This turn was cut off when its Claude Code process was stopped. Send a message to continue.'],
+  };
+}
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -121,6 +145,9 @@ export class LiveSession {
   private readonly pending = new Map<string, Pending>();
   private readonly thinking = new ThinkingTracker();
   private readonly logLine: (line: string) => void;
+  private readonly owner: string;
+  private readonly onRateLimit: (info: SDKRateLimitInfo) => void;
+  private readonly onChange: () => void;
   private runState: SessionRunState = 'idle';
   private liveTasks = 0;
   // Ambient tasks included: the viewer lists them too, so an exit must clear the list whenever it was not empty.
@@ -142,6 +169,9 @@ export class LiveSession {
     this.log = options.log;
     this.db = options.db;
     this.logLine = options.logLine ?? (() => {});
+    this.owner = claudeOwner(options.machineId, options.sessionId);
+    this.onRateLimit = options.onRateLimit ?? (() => {});
+    this.onChange = options.onChange ?? (() => {});
     this.closed = new Promise<void>((resolve) => {
       this.resolveClosed = resolve;
     });
@@ -159,14 +189,13 @@ export class LiveSession {
       thinking: { type: 'adaptive', display: 'summarized' },
       toolConfig: { askUserQuestion: { previewFormat: 'markdown' } },
       ...(options.model ? { model: options.model } : {}),
-      env: {
-        ...process.env,
+      env: claudeChildEnv(this.owner, {
         CLAUDE_AGENT_SDK_CLIENT_APP: options.clientApp,
         // The SDK swallows `session_state_changed` unless this is set, and `state` is read from those messages.
         CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
         // Without it most startup failures exit on stderr alone and no `result` carries `startup_failure_reason`.
         CLAUDE_CODE_STARTUP_FAILURE_RESULTS: '1',
-      },
+      }),
       stderr: (data) => this.logLine(`claude ${this.sessionId}: ${data.trimEnd()}`),
     };
     this.query = options.query({ prompt: this.input, options: queryOptions });
@@ -225,11 +254,13 @@ export class LiveSession {
     } as SDKUserMessage;
     this.first ??= text;
     this.activityAt = Date.now();
+    if (!this.turnOpen) setWebSessionTurnOpen(this.db, this.sessionId, true);
     this.turnOpen = true;
     // The CLI reports `running` only once it picks the turn up; until then the session must not look idle.
     if (this.runState === 'idle') this.runState = 'running';
     this.log.append({ type: 'sdk', message });
     this.input.push(message);
+    this.onChange();
     return uuid;
   }
 
@@ -258,9 +289,25 @@ export class LiveSession {
     }
   }
 
+  /** Stops the running turn; a CLI that doesn't within `INTERRUPT_WAIT_MS` has its session closed instead. */
   async interrupt(): Promise<void> {
     this.assertLive();
-    await this.query.interrupt();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<'late'>((resolve) => {
+      timer = setTimeout(() => resolve('late'), INTERRUPT_WAIT_MS);
+    });
+    try {
+      if ((await Promise.race([this.query.interrupt().then(() => 'done' as const), late])) === 'done') return;
+    } finally {
+      clearTimeout(timer);
+    }
+    this.logLine(`arcremote-session: ${this.sessionId} did not stop its turn in ${INTERRUPT_WAIT_MS} ms; closing it`);
+    void this.close();
+    throw new SessionError(
+      'interrupt_timeout',
+      504,
+      'Claude Code did not stop the turn in time, so the session was closed. Send your message again.',
+    );
   }
 
   /** Returns the mode the SDK reports as in effect, which can differ from the one asked for. */
@@ -271,6 +318,7 @@ export class LiveSession {
     setWebSessionPermissionMode(this.db, this.sessionId, effective);
     // The CLI reports no change it was asked for, and a viewer that reconnects reads the mode from the log.
     this.appendSynthetic({ type: 'system', subtype: 'status', status: null, permissionMode: effective });
+    this.onChange();
     return effective;
   }
 
@@ -279,6 +327,7 @@ export class LiveSession {
     await this.query.setModel(model);
     setWebSessionModel(this.db, this.sessionId, model);
     this.appendSynthetic({ type: 'system', subtype: 'status', status: null, model });
+    this.onChange();
     return model;
   }
 
@@ -385,12 +434,14 @@ export class LiveSession {
         this.activityAt = Date.now();
         options.signal.removeEventListener('abort', onAbort);
         this.log.append({ type: 'request_resolved', requestId: request.requestId, outcome });
+        this.onChange();
         resolve(result);
       };
       this.pending.set(request.requestId, { request, input, suggestions, settle });
       this.activityAt = Date.now();
       options.signal.addEventListener('abort', onAbort, { once: true });
       this.log.append({ type: 'request', request });
+      this.onChange();
     });
   };
 
@@ -405,6 +456,32 @@ export class LiveSession {
     } catch (err) {
       // A process that fails to start reports through its `result` message; this rejection carries nothing more.
       this.logLine(`arcremote-session: ${this.sessionId} did not initialize: ${errorText(err)}`);
+      return;
+    }
+    await this.reportMcpFailures();
+  }
+
+  /** Waits for the MCP servers to settle, then logs the ones that failed or are still connecting; one awaiting a login is left to `/mcp`. */
+  private async reportMcpFailures(): Promise<void> {
+    const deadline = Date.now() + MCP_CONNECT_WAIT_MS;
+    try {
+      let servers = await this.query.mcpServerStatus();
+      while (servers.some((s) => s.status === 'pending') && Date.now() < deadline && !this.exited) {
+        await Bun.sleep(MCP_POLL_MS);
+        if (this.exited) return;
+        servers = await this.query.mcpServerStatus();
+      }
+      if (this.exited) return;
+      const failures: McpServerFailure[] = [];
+      for (const server of servers) {
+        if (server.status === 'failed' || server.status === 'pending') {
+          failures.push({ name: server.name, status: server.status, error: server.error ?? null });
+        }
+      }
+      if (failures.length > 0) this.log.append({ type: 'mcp_failures', servers: failures });
+    } catch (err) {
+      if (!this.exited)
+        this.logLine(`arcremote-session: ${this.sessionId} could not read MCP status: ${errorText(err)}`);
     }
   }
 
@@ -448,12 +525,19 @@ export class LiveSession {
         return;
       }
       case 'result':
+        if (this.turnOpen) setWebSessionTurnOpen(this.db, this.sessionId, false);
         this.turnOpen = false;
         this.log.append({ type: 'sdk', message });
         this.log.coalesce(message);
+        // The finished turn moved the transcript's summary and last-modified time.
+        this.onChange();
         return;
       case 'system':
         this.onSystem(message);
+        this.log.append({ type: 'sdk', message });
+        return;
+      case 'rate_limit_event':
+        this.onRateLimit(message.rate_limit_info);
         this.log.append({ type: 'sdk', message });
         return;
       default:
@@ -463,8 +547,10 @@ export class LiveSession {
 
   private onSystem(message: Extract<SDKMessage, { type: 'system' }>): void {
     if (message.subtype === 'session_state_changed') {
-      if (message.state !== this.runState) this.activityAt = Date.now();
+      if (message.state === this.runState) return;
+      this.activityAt = Date.now();
       this.runState = message.state;
+      this.onChange();
     } else if (message.subtype === 'background_tasks_changed') {
       // An ambient task (a watcher) is not activity; counting it would keep an unused process alive forever.
       const liveTasks = message.tasks.filter((task) => task.ambient !== true).length;
@@ -513,11 +599,14 @@ export class LiveSession {
           errors: [errorText(failure)],
         });
       }
+    } else if (this.turnOpen) {
+      this.appendSynthetic(turnCutOffResult());
     }
     // Subscribers read the run state from the log, and no further message will move it off `running`.
     if (this.runState !== 'idle') {
       this.runState = 'idle';
       this.appendSynthetic({ type: 'system', subtype: 'session_state_changed', state: 'idle' });
+      this.onChange();
     }
     // The tasks died with the process, and nothing else will tell the viewer so.
     if (this.listedTasks > 0) {
@@ -525,8 +614,20 @@ export class LiveSession {
       this.appendSynthetic({ type: 'system', subtype: 'background_tasks_changed', tasks: [] });
     }
     this.liveTasks = 0;
+    // A turn cut by a crash already has its error result; the stored flag stays so a turn cut by a stop is reported when the session is reopened.
+    if (failure !== undefined && this.turnOpen) setWebSessionTurnOpen(this.db, this.sessionId, false);
     this.turnOpen = false;
-    this.resolveClosed();
+    // After a crash its background shells and MCP servers are orphans; a deliberate close leaves what the user started with nohup alone.
+    if (failure === undefined) this.resolveClosed();
+    else void this.stopLeftovers().finally(() => this.resolveClosed());
+  }
+
+  private async stopLeftovers(): Promise<void> {
+    try {
+      await stopPids(await findPidsByEnv(CLAUDE_OWNER_ENV, (value) => value === this.owner), STOP_GRACE_MS);
+    } catch (err) {
+      this.logLine(`arcremote-session: could not stop what ${this.sessionId} left running: ${errorText(err)}`);
+    }
   }
 
   private appendSynthetic(fields: Record<string, unknown>): void {

@@ -1,6 +1,7 @@
 import type { Draft, SessionState, ToolResult, TranscriptItem } from '@arcremote/shared/session-reducer';
 import { Link } from '@tanstack/react-router';
 import { memo, type ReactNode, useEffect, useMemo, useRef } from 'react';
+import { formatResetsAt } from '@/components/claude-usage';
 import { buttonVariants } from '@/components/ui/button';
 import {
   MessageScroller,
@@ -124,6 +125,8 @@ const EntryBlock = memo(function EntryBlock({ item, draft, result, running, task
       return <ToolBlock name={item.name} input={item.input} result={result} running={running} />;
     case 'error':
       return <ErrorBlock text={item.text} />;
+    case 'rate_limit':
+      return <ErrorBlock text={rateLimitText(item.window, item.resetsAt)} />;
     case 'compaction':
       return <CompactionBlock trigger={item.trigger} preTokens={item.preTokens} />;
     default:
@@ -411,4 +414,9 @@ export function Transcript({
       </TaskNamesContext>
     </ProjectPathContext>
   );
+}
+
+function rateLimitText(window: string | null, resetsAt: number | null): string {
+  const which = window === null ? 'the plan limit' : `the ${window} plan limit`;
+  return `Claude Code hit ${which}.${resetsAt === null ? '' : ` It resets ${formatResetsAt(resetsAt, Date.now())}.`}`;
 }

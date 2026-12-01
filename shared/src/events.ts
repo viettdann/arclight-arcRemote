@@ -17,12 +17,20 @@ export interface PendingRequest {
   agentID?: string;
 }
 
+/** An MCP server that did not connect: `pending` is one still connecting when arcremote stopped waiting. */
+export interface McpServerFailure {
+  name: string;
+  status: 'failed' | 'pending';
+  error: string | null;
+}
+
 export type LogEventBody =
   | { type: 'history'; message: SessionMessage }
   | { type: 'sdk'; message: SDKMessage }
   | { type: 'capabilities'; commands: SlashCommand[]; terminalCommands: string[]; models: ModelInfo[] }
   | { type: 'request'; request: PendingRequest }
   | { type: 'request_resolved'; requestId: string; outcome: RequestOutcome }
+  | { type: 'mcp_failures'; servers: McpServerFailure[] }
   | { type: 'reset' };
 
 export type LogEvent = { seq: number } & LogEventBody;

@@ -26,6 +26,14 @@ function invalid(reason: string): Error {
   return new Error(`arcremote-config: ${reason}`);
 }
 
+export const ARCREMOTE_DB_FILE = 'arcremote.db';
+
+/** The data directory alone, readable without a valid server URL or key. */
+export function arcremoteDataDir(env: Env = process.env): string {
+  const explicit = nonEmpty(env.ARCREMOTE_DATA_DIR);
+  return explicit !== undefined ? resolve(explicit) : join(nonEmpty(env.HOME) ?? homedir(), '.arcremote', 'data');
+}
+
 export function loadConfig(env: Env = process.env): ArcremoteConfig {
   const serverUrl = parseServerUrl(nonEmpty(env.ARCREMOTE_SERVER_URL));
   const serverKey = nonEmpty(env.ARCREMOTE_SERVER_KEY);
@@ -46,11 +54,7 @@ export function loadConfig(env: Env = process.env): ArcremoteConfig {
     throw invalid(`ARCREMOTE_CLAUDE_BIN must be an absolute path to an existing file, got "${claudeBin}"`);
   }
 
-  const explicitDataDir = nonEmpty(env.ARCREMOTE_DATA_DIR);
-  const dataDir =
-    explicitDataDir !== undefined
-      ? resolve(explicitDataDir)
-      : join(nonEmpty(env.HOME) ?? homedir(), '.arcremote', 'data');
+  const dataDir = arcremoteDataDir(env);
 
   return {
     serverUrl,
@@ -58,7 +62,7 @@ export function loadConfig(env: Env = process.env): ArcremoteConfig {
     machineId,
     name,
     dataDir,
-    dbPath: join(dataDir, 'arcremote.db'),
+    dbPath: join(dataDir, ARCREMOTE_DB_FILE),
     pidPath: join(dataDir, 'arcremote.pid'),
     claudeBin,
     supervised: env.ARCREMOTE_SUPERVISED === '1',

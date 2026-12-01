@@ -1,7 +1,8 @@
-import { Database } from 'bun:sqlite';
+import { constants, Database } from 'bun:sqlite';
 import type { ModelInfo, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import type { PermissionMode, Project } from '@arcremote/shared/api';
 import { randomId, randomMachineId } from '@arcremote/shared/tunnel';
 import { and, asc, desc, eq, lt, sql } from 'drizzle-orm';
@@ -9,21 +10,51 @@ import { type BunSQLiteDatabase, drizzle } from 'drizzle-orm/bun-sqlite';
 import V1 from '../migrations/0000_init.sql' with { type: 'text' };
 import V2 from '../migrations/0001_create_claude_usage_samples.sql' with { type: 'text' };
 import V3 from '../migrations/0002_create_task_events.sql' with { type: 'text' };
+import V4 from '../migrations/0003_add_web_sessions_turn_open.sql' with { type: 'text' };
 import * as schema from './schema';
 import { claudeUsageSamples, meta, projects, taskEvents, thinkingSummaries, webSessions } from './schema';
 
 /** Ordered output of `drizzle-kit generate`; `PRAGMA user_version` counts how many have run. Append only. */
-export const MIGRATIONS: readonly string[] = [V1, V2, V3];
+export const MIGRATIONS: readonly string[] = [V1, V2, V3, V4];
 
 export type ArcremoteDb = BunSQLiteDatabase<typeof schema> & { $client: Database };
+
+/** The migrations already applied; throws when the DB is newer than this binary, so an older build never runs on a schema it doesn't know. */
+function arcremoteDbVersion(client: Database): number {
+  const current = client.query<{ user_version: number }, []>('PRAGMA user_version').get()?.user_version ?? 0;
+  if (current > MIGRATIONS.length) {
+    throw new Error(
+      `arcremote-db-newer: arcremote.db has ${current} migrations applied, but this arcremote knows only ${MIGRATIONS.length}`,
+    );
+  }
+  return current;
+}
+
+/** Throws when this binary can't open the DB at `path`, without writing to it; a missing DB passes. */
+export function checkArcremoteDbUpgrade(path: string): void {
+  if (!existsSync(path)) return;
+  // A read-only open of a WAL DB needs its `-wal` file, which SQLite deletes on the last clean close; without one nothing is writing, so open it immutable.
+  const client = existsSync(`${path}-wal`)
+    ? new Database(path, { readonly: true })
+    : new Database(
+        `${pathToFileURL(path).href}?mode=ro&immutable=1`,
+        constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI,
+      );
+  try {
+    arcremoteDbVersion(client);
+  } finally {
+    client.close();
+  }
+}
 
 export function openDb(path: string): ArcremoteDb {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
   const client = new Database(path, { create: true, strict: true });
   client.run('PRAGMA journal_mode = WAL');
+  client.run('PRAGMA busy_timeout = 5000');
+  client.run('PRAGMA synchronous = NORMAL');
   client.run('PRAGMA foreign_keys = ON');
-  const row = client.query<{ user_version: number }, []>('PRAGMA user_version').get();
-  for (let version = row?.user_version ?? 0; version < MIGRATIONS.length; version++) {
+  for (let version = arcremoteDbVersion(client); version < MIGRATIONS.length; version++) {
     const migration = MIGRATIONS[version];
     if (migration === undefined) break;
     client.transaction(() => {
@@ -116,6 +147,8 @@ export interface WebSession {
   /** The transcript's `lastModified` when this app last wrote it; null until the first `Query` exits. */
   lastWriteMs: number | null;
   createdAt: number;
+  /** True from a send until its result; still true after a restart means the turn was cut off. */
+  turnOpen: boolean;
 }
 
 export function getWebSession(db: ArcremoteDb, sessionId: string): WebSession | null {
@@ -153,6 +186,10 @@ export function setWebSessionModel(db: ArcremoteDb, sessionId: string, model: st
 
 export function setWebSessionLastWrite(db: ArcremoteDb, sessionId: string, lastWriteMs: number): void {
   db.update(webSessions).set({ lastWriteMs }).where(eq(webSessions.sessionId, sessionId)).run();
+}
+
+export function setWebSessionTurnOpen(db: ArcremoteDb, sessionId: string, turnOpen: boolean): void {
+  db.update(webSessions).set({ turnOpen }).where(eq(webSessions.sessionId, sessionId)).run();
 }
 
 export function deleteWebSession(db: ArcremoteDb, sessionId: string): void {

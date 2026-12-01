@@ -9,6 +9,7 @@ import type {
   MachineStatus,
   ModelsResponse,
 } from '@arcremote/shared/api';
+import { UpdateMachineRequest } from '@arcremote/shared/api';
 import { rankFileMatches } from '@arcremote/shared/file-rank';
 import { type Context, Hono } from 'hono';
 import type { AppDeps } from '../app';
@@ -98,7 +99,12 @@ export function machineRoutes(deps: AppDeps): Hono {
     }
   });
 
-  app.post('/update', async (c) => c.json(await deps.update()));
+  app.post('/update', async (c) => {
+    // A request without a body is an older client's, which knows no `force`.
+    const body = UpdateMachineRequest.safeParse(await c.req.json().catch(() => ({})));
+    if (!body.success) return fail(c, 400, 'invalid_request', 'The update request is not valid.');
+    return c.json(await deps.update(body.data.force ?? false));
+  });
 
   return app;
 }

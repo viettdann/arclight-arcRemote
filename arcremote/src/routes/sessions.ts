@@ -16,10 +16,13 @@ import {
   PatchSessionRequest,
   type Project,
   ResolveRequestBody,
+  SESSIONS_CHANGED,
+  type SessionsChangedData,
   type SessionSummary,
   SetModelRequest,
   SetPermissionModeRequest,
 } from '@arcremote/shared/api';
+import { changeStream } from '@arcremote/shared/change-stream';
 import { type Context, Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { AppDeps } from '../app';
@@ -32,6 +35,7 @@ import {
   getProject,
   getWebSession,
   insertWebSession,
+  listProjects,
   listWebSessionIds,
   setWebSessionLastWrite,
   setWebSessionModel,
@@ -150,6 +154,18 @@ export function sessionRoutes(deps: AppDeps): Hono {
     return row ? { permissionMode: row.permissionMode, model: row.model } : {};
   };
 
+  app.get('/events', (c) =>
+    changeStream((send) => {
+      const onChange = (dir: string) => {
+        // Looked up per event: a project opened after the stream started must still be named.
+        const project = listProjects(db).find((p) => p.path === dir);
+        if (project) send(SESSIONS_CHANGED, { projectId: project.id } satisfies SessionsChangedData);
+      };
+      manager.changes.on(SESSIONS_CHANGED, onChange);
+      return () => manager.changes.off(SESSIONS_CHANGED, onChange);
+    }, c.req.raw.signal),
+  );
+
   app.get('/projects/:pid/sessions', async (c) => {
     const project = projectOf(c);
     const webIds = listWebSessionIds(db);
@@ -217,6 +233,7 @@ export function sessionRoutes(deps: AppDeps): Hono {
     });
     copyThinkingSummaries(db, sid, fork.sessionId);
     copyTaskEvents(db, sid, fork.sessionId);
+    manager.notifySessionsChanged(project.path);
     return c.json({ sessionId: fork.sessionId }, 201);
   });
 
@@ -239,6 +256,7 @@ export function sessionRoutes(deps: AppDeps): Hono {
     if (body.data.archived === false) await unarchiveSession(sid, options);
     // These calls write the transcript, so the outside-change check must not mistake them for a terminal's edits.
     if (stamp) await stampLastWrite(project, sid);
+    manager.notifySessionsChanged(project.path);
     return c.json({ ok: true });
   });
 
@@ -252,6 +270,7 @@ export function sessionRoutes(deps: AppDeps): Hono {
     deleteWebSession(db, sid);
     deleteThinkingSummaries(db, sid);
     deleteTaskEvents(db, sid);
+    manager.notifySessionsChanged(project.path);
     return c.json({ ok: true });
   });
 
@@ -284,6 +303,7 @@ export function sessionRoutes(deps: AppDeps): Hono {
     if (live) return c.json({ mode: await live.setPermissionMode(body.data.mode) });
     await stoppedWebSession(project, sid);
     setWebSessionPermissionMode(db, sid, body.data.mode);
+    manager.notifySessionsChanged(project.path);
     return c.json({ mode: body.data.mode });
   });
 
@@ -296,6 +316,7 @@ export function sessionRoutes(deps: AppDeps): Hono {
     if (live) return c.json({ model: await live.setModel(body.data.model) });
     await stoppedWebSession(project, sid);
     setWebSessionModel(db, sid, body.data.model);
+    manager.notifySessionsChanged(project.path);
     return c.json({ model: body.data.model });
   });
 

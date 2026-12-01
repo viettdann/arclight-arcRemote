@@ -3,6 +3,7 @@ import {
   type ApiKeyInfo,
   CreateKeyRequest,
   type CreateKeyResponse,
+  MACHINES_CHANGED,
   type OkResponse,
   ROUTES,
 } from '@arcremote/shared/api';
@@ -38,6 +39,7 @@ export function keyRoutes(deps: KeyRouteDeps): Hono {
     const machineIds = deleteApiKey(db, c.req.param('id'));
     // After the rows are gone, so a reconnect on the revoked key finds nothing to authorize against.
     registry.disconnect(machineIds);
+    if (machineIds.length > 0) registry.changes.emit(MACHINES_CHANGED);
     return c.json({ ok: true } satisfies OkResponse);
   });
 

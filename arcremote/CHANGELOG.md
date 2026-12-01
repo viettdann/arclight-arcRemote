@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.5.0
+
+### Added
+
+- `arcremote check-upgrade` exits non-zero when this binary cannot open the machine's database because a newer arcremote migrated it. A self-update and `install.sh update` run it on the new binary before installing it, and refuse the update when it fails (`upgrade_refused`). The automatic rollback runs it on the previous binary and keeps the failing build when the previous one cannot open the database.
+- A session's log reports MCP servers that failed to start or are still connecting 30 seconds after the session starts (`mcp_failures` event).
+- `POST /update` takes `{ "force": true }`. Without it, a machine with sessions in the middle of a turn answers `turns_running` and does not update.
+- `GET /events` streams a `sessions_changed` SSE event with `{ "projectId" }` whenever that project's session list would read differently: a session starts, exits, changes run state, opens or settles a permission request, finishes a turn, or is forked, renamed, tagged, archived, deleted or given a new permission mode or model. A comment heartbeat is sent every 15 seconds.
+
+### Changed
+
+- Claude Code and every tool it runs no longer inherit arcremote's `ARCREMOTE_*` environment, the server key among it.
+- Claude Code processes carry `ARCREMOTE_CLAUDE_OWNER`, and every process they start inherits it. When a session's Claude Code crashes, arcremote stops whatever it left running (background shells, MCP servers): SIGTERM first, then SIGKILL after 3 seconds. On start, arcremote stops every process still carrying this machine's tag from an earlier run, including ones a session started with `nohup`.
+- `rate_limit_event` messages from live sessions update the cached plan usage and its history between probes, and the 5-minute usage probe is skipped while live sessions are reporting them (but runs at least every 30 minutes). A session log shows a refused turn's limit and its reset time.
+- A turn that was cut off because its process was stopped, by arcremote restarting or the session being closed, ends with an error result in the session log, and the session shows that error again when it is reopened after a restart.
+- An interrupt that Claude Code does not honor within 5 seconds closes the session and answers `interrupt_timeout`, instead of leaving the request hanging.
+- The database uses `busy_timeout = 5000` and `synchronous = NORMAL`.
+
 ## 1.4.0
 
 ### Changed

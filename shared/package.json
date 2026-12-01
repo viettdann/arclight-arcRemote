@@ -11,6 +11,7 @@
     "./release": "./src/release.ts",
     "./events": "./src/events.ts",
     "./api": "./src/api.ts",
+    "./change-stream": "./src/change-stream.ts",
     "./file-rank": "./src/file-rank.ts",
     "./startup-failure": "./src/startup-failure.ts",
     "./session-reducer": "./src/session-reducer.ts"

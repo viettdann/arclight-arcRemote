@@ -11,6 +11,7 @@ export const ROUTES = {
   machines: '/api/machines',
   machineById: (id: string) => `/api/machines/${seg(id)}`,
   machineProxy: (id: string, path: string) => `/api/machines/${seg(id)}${path}`,
+  events: '/api/events',
   installScript: '/install.sh',
   manifest: '/arcremote/manifest.json',
   download: (file: string) => `/arcremote/download/${seg(file)}`,
@@ -22,6 +23,7 @@ export const ROUTES = {
     usage: '/usage',
     usageHistory: '/usage/history',
     update: '/update',
+    machineEvents: '/events',
     projects: '/projects',
     project: (pid: string) => `/projects/${seg(pid)}`,
     mentions: (pid: string) => `/projects/${seg(pid)}/mentions`,
@@ -54,6 +56,13 @@ export const ROUTES = {
     events: (pid: string, sid: string) => `/projects/${seg(pid)}/sessions/${seg(sid)}/events`,
   },
 } as const;
+
+/** Named SSE event on `ROUTES.events`: the machine list changed and must be refetched. */
+export const MACHINES_CHANGED = 'machines_changed';
+/** Named SSE event on `ROUTES.machine.machineEvents`: a project's session list changed and must be refetched. */
+export const SESSIONS_CHANGED = 'sessions_changed';
+export const SessionsChangedData = z.object({ projectId: z.string() });
+export type SessionsChangedData = z.infer<typeof SessionsChangedData>;
 
 /** Every error body, from the server and from a machine. */
 export const ApiErrorBody = z.object({ code: z.string(), message: z.string() });
@@ -125,6 +134,15 @@ export const ModelsResponse = z.array(
 export type ModelsResponse = z.infer<typeof ModelsResponse>;
 
 /** The Claude plan's rate-limit windows; `available` is false for API keys, 3P providers, or a failed read (`error`). */
+/** The label of each plan window, by the key Claude Code reports it under. */
+export const CLAUDE_USAGE_WINDOW_LABELS = {
+  five_hour: '5 hours',
+  seven_day: 'Weekly',
+  seven_day_opus: 'Weekly (Opus)',
+  seven_day_sonnet: 'Weekly (Sonnet)',
+  seven_day_oauth_apps: 'Weekly (OAuth apps)',
+} as const;
+
 export const ClaudeUsageResponse = z.object({
   available: z.boolean(),
   plan: z.string().nullable(),
@@ -204,6 +222,10 @@ export type Project = z.infer<typeof Project>;
 export const ListProjectsResponse = z.array(Project);
 export const OpenProjectRequest = z.object({ path: z.string().min(1) });
 export type OpenProjectRequest = z.infer<typeof OpenProjectRequest>;
+
+/** `force` updates even while sessions are in the middle of a turn. */
+export const UpdateMachineRequest = z.object({ force: z.boolean().optional() });
+export type UpdateMachineRequest = z.infer<typeof UpdateMachineRequest>;
 
 export const UpdateResponse = z.union([UpdateArcremoteResponse, UpdateArcremoteError]);
 export type UpdateResponse = z.infer<typeof UpdateResponse>;

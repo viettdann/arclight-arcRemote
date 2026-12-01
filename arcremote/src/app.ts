@@ -13,7 +13,7 @@ export interface AppDeps {
   /** The Claude Code version the SDK ships; null when it cannot be read. */
   claudeCodeVersion: string | null;
   selfUpdate: MachineStatus['selfUpdate'];
-  update: () => Promise<UpdateResponse>;
+  update: (force: boolean) => Promise<UpdateResponse>;
   log?: (line: string) => void;
 }
 

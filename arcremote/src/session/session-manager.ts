@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { homedir } from 'node:os';
 import {
   getSessionInfo,
@@ -5,10 +6,19 @@ import {
   type ModelInfo,
   type Query,
   query,
+  type SDKMessage,
+  type SDKRateLimitInfo,
   type SDKUserMessage,
   type SessionMessage,
 } from '@anthropic-ai/claude-agent-sdk';
-import type { ClaudeUsageResponse, PermissionMode, SessionRunState } from '@arcremote/shared/api';
+import {
+  CLAUDE_USAGE_WINDOW_LABELS,
+  type ClaudeUsageResponse,
+  type PermissionMode,
+  SESSIONS_CHANGED,
+  type SessionRunState,
+} from '@arcremote/shared/api';
+import { claudeChildEnv, claudeOwner } from '../child-env';
 import {
   type ArcremoteDb,
   type ClaudeUsageSample,
@@ -20,7 +30,7 @@ import {
   setWebSessionLastWrite,
 } from '../db';
 import { type HistoryReaders, loadHistory, sdkHistoryReaders } from './history';
-import { LiveSession, type QueryFn, SessionError } from './live-session';
+import { LiveSession, type QueryFn, SessionError, turnCutOffResult } from './live-session';
 import { SessionLog } from './session-log';
 
 export { SessionError } from './live-session';
@@ -30,17 +40,16 @@ const COLD_GRACE_MS = 5_000;
 const PROBE_TIMEOUT_MS = 60_000;
 // Each read starts a Claude Code process, so viewers polling the ring share one read per window.
 export const USAGE_TTL_MS = 5 * 60_000;
+// While live sessions report rate limits the timer skips its probe, but the windows they don't report get read at least this often.
+const USAGE_STALE_MS = 30 * 60_000;
 
 type ClaudeUsage = Awaited<ReturnType<Query['usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET']>>;
 type UsageWindow = { utilization: number | null; resets_at: string | null } | null | undefined;
 
-const CLAUDE_USAGE_WINDOWS = [
-  ['five_hour', '5 hours'],
-  ['seven_day', 'Weekly'],
-  ['seven_day_opus', 'Weekly (Opus)'],
-  ['seven_day_sonnet', 'Weekly (Sonnet)'],
-  ['seven_day_oauth_apps', 'Weekly (OAuth apps)'],
-] as const;
+const CLAUDE_USAGE_WINDOWS = Object.entries(CLAUDE_USAGE_WINDOW_LABELS) as [
+  keyof typeof CLAUDE_USAGE_WINDOW_LABELS,
+  string,
+][];
 
 /** A window's percent and reset time, or null when Claude Code reports no utilization for it. */
 function readUsageWindow(w: UsageWindow): { percent: number; resetsAt: number | null } | null {
@@ -82,6 +91,7 @@ export function claudeUsageSample(usage: ClaudeUsage, checkedAt: number): Claude
 
 export interface SessionManagerOptions {
   db: ArcremoteDb;
+  machineId: string;
   /** Undefined lets the SDK find Claude Code by itself (a source run). */
   claudeBin?: string;
   /** The value of `CLAUDE_AGENT_SDK_CLIENT_APP`, e.g. `arcremote/1.0.0`. */
@@ -107,7 +117,11 @@ export interface EnsureLiveOptions {
 }
 
 export class SessionManager {
+  /** Emits `SESSIONS_CHANGED` with a project dir whenever that dir's session list would read differently, never per streamed token. */
+  readonly changes = new EventEmitter().setMaxListeners(0);
+
   private readonly db: ArcremoteDb;
+  private readonly machineId: string;
   private readonly claudeBin: string | undefined;
   private readonly clientApp: string;
   private readonly logLine: (line: string) => void;
@@ -129,9 +143,11 @@ export class SessionManager {
   private probingModels: Promise<ModelInfo[]> | undefined;
   private probingUsage: Promise<ClaudeUsageResponse> | undefined;
   private cachedUsage: ClaudeUsageResponse | undefined;
+  private rateLimitAt = 0;
 
   constructor(options: SessionManagerOptions) {
     this.db = options.db;
+    this.machineId = options.machineId;
     this.claudeBin = options.claudeBin;
     this.clientApp = options.clientApp;
     this.logLine = options.log ?? (() => {});
@@ -195,15 +211,53 @@ export class SessionManager {
   }
 
   /** Reads usage on the machine's own timer so the history fills without a viewer; a machine without plan limits is not probed again. */
-  async sampleUsage(): Promise<void> {
+  async sampleUsage(now: number = Date.now()): Promise<void> {
     const cached = this.cachedUsage;
     if (cached && !cached.available && cached.error === null) return;
+    if (cached?.available && now - this.rateLimitAt < USAGE_TTL_MS && now - cached.checkedAt < USAGE_STALE_MS) return;
     await this.usage();
+  }
+
+  /** Folds a window a live session reported into the cached read, so the ring and the history move between probes. */
+  noteRateLimit(info: SDKRateLimitInfo, at: number = Date.now()): void {
+    const cached = this.cachedUsage;
+    const type = info.rateLimitType;
+    if (!cached?.available || type === undefined || !(type in CLAUDE_USAGE_WINDOW_LABELS)) return;
+    if (info.utilization === undefined) return;
+    this.rateLimitAt = at;
+    const label = CLAUDE_USAGE_WINDOW_LABELS[type as keyof typeof CLAUDE_USAGE_WINDOW_LABELS];
+    // The event reports utilization as a fraction and the reset in seconds; the usage read uses percent and ms.
+    const window = {
+      label,
+      usedPercent: info.utilization * 100,
+      resetsAt: info.resetsAt === undefined ? null : info.resetsAt * 1000,
+    };
+    const known = cached.windows.some((w) => w.label === label);
+    const windows = known ? cached.windows.map((w) => (w.label === label ? window : w)) : [...cached.windows, window];
+    this.cachedUsage = { ...cached, windows };
+    if (type !== 'five_hour' && type !== 'seven_day') return;
+    const fiveHour = windows.find((w) => w.label === CLAUDE_USAGE_WINDOW_LABELS.five_hour);
+    const weekly = windows.find((w) => w.label === CLAUDE_USAGE_WINDOW_LABELS.seven_day);
+    this.recordSample({
+      checkedAt: at,
+      fiveHourPercent: fiveHour?.usedPercent ?? null,
+      fiveHourResetsAt: fiveHour?.resetsAt ?? null,
+      weeklyPercent: weekly?.usedPercent ?? null,
+      weeklyResetsAt: weekly?.resetsAt ?? null,
+    });
+  }
+
+  /** How many live sessions are in the middle of a turn. */
+  runningTurns(): number {
+    return [...this.lives.values()].filter((live) => !live.closing && live.state !== 'idle').length;
   }
 
   private recordUsage(usage: ClaudeUsage, checkedAt: number): void {
     const sample = claudeUsageSample(usage, checkedAt);
-    if (sample === null) return;
+    if (sample !== null) this.recordSample(sample);
+  }
+
+  private recordSample(sample: ClaudeUsageSample): void {
     try {
       recordClaudeUsageSample(this.db, sample);
     } catch (error) {
@@ -234,7 +288,7 @@ export class SessionManager {
         cwd: homedir(),
         persistSession: false,
         ...(this.claudeBin ? { pathToClaudeCodeExecutable: this.claudeBin } : {}),
-        env: { ...process.env, CLAUDE_AGENT_SDK_CLIENT_APP: this.clientApp },
+        env: claudeChildEnv(claudeOwner(this.machineId, 'probe'), { CLAUDE_AGENT_SDK_CLIENT_APP: this.clientApp }),
         stderr: (data) => this.logLine(`${logKey} ${data.trimEnd()}`),
       },
     });
@@ -293,6 +347,10 @@ export class SessionManager {
     const starting = this.start(dir, sessionId, opts).finally(() => this.starting.delete(sessionId));
     this.starting.set(sessionId, starting);
     return starting;
+  }
+
+  notifySessionsChanged(dir: string): void {
+    this.changes.emit(SESSIONS_CHANGED, dir);
   }
 
   live(sessionId: string): LiveSession | null {
@@ -389,7 +447,7 @@ export class SessionManager {
       this.cold.delete(sessionId);
       adopted.onEmpty = undefined;
     } else {
-      for (const message of history) log.append({ type: 'history', message });
+      this.fillFromHistory(log, sessionId, history);
     }
     let live: LiveSession;
     try {
@@ -404,6 +462,9 @@ export class SessionManager {
         claudeBin: this.claudeBin,
         clientApp: this.clientApp,
         query: this.query,
+        machineId: this.machineId,
+        onRateLimit: (info) => this.noteRateLimit(info),
+        onChange: () => this.notifySessionsChanged(dir),
         logLine: this.logLine,
       });
     } catch (err) {
@@ -411,6 +472,7 @@ export class SessionManager {
       throw err;
     }
     this.lives.set(sessionId, live);
+    this.notifySessionsChanged(dir);
     void live.closed.then(() => this.onExit(live));
     return live;
   }
@@ -418,6 +480,7 @@ export class SessionManager {
   private onExit(live: LiveSession): void {
     const { sessionId, dir, log } = live;
     if (this.lives.get(sessionId) === live) this.lives.delete(sessionId);
+    this.notifySessionsChanged(dir);
     // Kept even unwatched for the grace period: a process that dies at startup must still show its error to the first viewer.
     if (!this.cold.has(sessionId)) this.keepCold(sessionId, log);
     const stamp = (async () => {
@@ -446,9 +509,18 @@ export class SessionManager {
     const cached = this.cold.get(sessionId);
     if (cached) return cached;
     const log = new SessionLog();
-    for (const message of history) log.append({ type: 'history', message });
+    this.fillFromHistory(log, sessionId, history);
     this.keepCold(sessionId, log);
     return log;
+  }
+
+  /** The stored transcript, then an error for a turn a stop cut off, since the transcript itself never records the cut. */
+  private fillFromHistory(log: SessionLog, sessionId: string, history: SessionMessage[]): void {
+    for (const message of history) log.append({ type: 'history', message });
+    if (getWebSession(this.db, sessionId)?.turnOpen) {
+      const message = { ...turnCutOffResult(), uuid: `cut-off-${sessionId}`, session_id: sessionId };
+      log.append({ type: 'sdk', message: message as unknown as SDKMessage });
+    }
   }
 
   private keepCold(sessionId: string, log: SessionLog): void {

@@ -4,6 +4,7 @@ import { ApiError } from '@/api';
 import { buttonVariants } from '@/components/ui/button';
 import { Toaster } from '@/components/ui/toast';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { useMachineListEvents } from '@/hooks/use-change-stream';
 import { cn } from '@/lib/utils';
 
 const queryClient = new QueryClient({
@@ -26,6 +27,7 @@ export const Route = createRootRoute({
 function RootLayout() {
   return (
     <QueryClientProvider client={queryClient}>
+      <MachineListEvents />
       <TooltipProvider>
         <Toaster>
           <Outlet />
@@ -33,6 +35,11 @@ function RootLayout() {
       </TooltipProvider>
     </QueryClientProvider>
   );
+}
+
+function MachineListEvents() {
+  useMachineListEvents();
+  return null;
 }
 
 function NotFound() {

@@ -7,8 +7,15 @@ import type {
   SDKMessage,
   SessionMessage,
 } from '@anthropic-ai/claude-agent-sdk';
-import { ResolveRequestBody } from '@arcremote/shared/api';
-import { getWebSession, insertWebSession, listClaudeUsageSamples, openDb, recordClaudeUsageSample } from '../src/db';
+import { ResolveRequestBody, SESSIONS_CHANGED } from '@arcremote/shared/api';
+import {
+  type ArcremoteDb,
+  getWebSession,
+  insertWebSession,
+  listClaudeUsageSamples,
+  openDb,
+  recordClaudeUsageSample,
+} from '../src/db';
 import type { QueryFn } from '../src/session/live-session';
 import { claudeUsageResponse, claudeUsageSample, SessionManager } from '../src/session/session-manager';
 
@@ -92,8 +99,8 @@ function userTurn(uuid: string, text: string): SessionMessage {
 }
 
 // Claude Code's store as the manager sees it: a transcript and its modification time, both changed by the test.
-function setup(options: { exitOnClose?: boolean } = {}) {
-  const db = openDb(':memory:');
+function setup(options: { exitOnClose?: boolean; db?: ArcremoteDb; usage?: unknown } = {}) {
+  const db = options.db ?? openDb(':memory:');
   const processes: FakeProcess[] = [];
   const store: { transcript: SessionMessage[]; lastModified: number | undefined } = {
     transcript: [],
@@ -101,11 +108,15 @@ function setup(options: { exitOnClose?: boolean } = {}) {
   };
   const query = ((params: { options: Options }) => {
     const proc = new FakeProcess(params.options, options.exitOnClose ?? true);
+    if (options.usage !== undefined) {
+      Object.assign(proc, { usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => options.usage });
+    }
     processes.push(proc);
     return proc;
   }) as unknown as QueryFn;
   const manager = new SessionManager({
     db,
+    machineId: 'test-machine',
     clientApp: 'arcremote/test',
     idleMs: IDLE_MS,
     sdk: {
@@ -485,4 +496,95 @@ test('claudeUsageSample takes the 5-hour and weekly windows and records nothing 
     weeklyResetsAt: null,
   });
   expect(claudeUsageSample({ ...usage, rate_limits_available: false }, 1)).toBeNull();
+});
+
+test('a turn cut off by a stop is reported when the session is reopened after a restart', async () => {
+  const { db, manager, store } = setup();
+  const live = await manager.ensureLive(DIR, SID, { create: { permissionMode: 'default' } });
+  live.send('long task', []);
+  store.transcript = [userTurn('u-1', 'long task')];
+  store.lastModified = 100;
+  await manager.closeAll();
+  expect(getWebSession(db, SID)?.turnOpen).toBe(true);
+
+  const restarted = setup({ db });
+  restarted.store.transcript = store.transcript;
+  restarted.store.lastModified = 100;
+  const log = await restarted.manager.open(DIR, SID);
+  const errors = log
+    .since(0)
+    .flatMap((event) =>
+      event.type === 'sdk' && event.message.type === 'result' && event.message.is_error ? [event.message] : [],
+    );
+  expect(errors).toHaveLength(1);
+});
+
+test('a result clears the open turn, so a reopened session reports no cut', async () => {
+  const { db, manager, processes } = setup();
+  const live = await manager.ensureLive(DIR, SID, { create: { permissionMode: 'default' } });
+  live.send('short task', []);
+  processes[0]?.emit({ type: 'result', subtype: 'success', is_error: false, result: 'done' });
+  await delivered();
+  expect(getWebSession(db, SID)?.turnOpen).toBe(false);
+  await manager.closeAll();
+  expect(getWebSession(db, SID)?.turnOpen).toBe(false);
+});
+
+test('a rate-limit event from a live session moves the cached window, converting fraction and seconds', async () => {
+  const usage = {
+    subscription_type: 'max',
+    rate_limits_available: true,
+    rate_limits: { five_hour: { utilization: 10, resets_at: '2026-01-01T00:00:00Z' }, seven_day: null },
+  };
+  const { manager, processes } = setup({ usage });
+  expect((await manager.usage()).windows).toEqual([
+    { label: '5 hours', usedPercent: 10, resetsAt: Date.parse('2026-01-01T00:00:00Z') },
+  ]);
+  await manager.ensureLive(DIR, SID, { create: { permissionMode: 'default' } });
+  processes[1]?.emit({
+    type: 'rate_limit_event',
+    rate_limit_info: {
+      status: 'allowed_warning',
+      rateLimitType: 'five_hour',
+      utilization: 0.42,
+      resetsAt: 1_800_000_000,
+    },
+  });
+  await delivered();
+
+  expect((await manager.usage()).windows).toEqual([{ label: '5 hours', usedPercent: 42, resetsAt: 1_800_000_000_000 }]);
+  await manager.closeAll();
+});
+
+// The sidebar's running and needs-input marks refresh only on these events, not on a timer.
+test('the manager emits sessions_changed when a permission request opens and settles, and when the process exits', async () => {
+  const { manager, processes } = setup();
+  const live = await manager.ensureLive(DIR, SID, { create: { permissionMode: 'default' } });
+  const proc = processes[0] as FakeProcess;
+  const dirs: string[] = [];
+  manager.changes.on(SESSIONS_CHANGED, (dir: string) => dirs.push(dir));
+
+  const canUseTool = proc.options.canUseTool as CanUseTool;
+  const answer = canUseTool(
+    'Bash',
+    { command: 'ls' },
+    { signal: new AbortController().signal, toolUseID: 'toolu_1', requestId: 'req_1' },
+  );
+  expect(dirs).toEqual([DIR]);
+  const requestId = live.log
+    .since(0)
+    .flatMap((event) => (event.type === 'request' ? [event.request.requestId] : []))[0];
+  live.resolveRequest(requestId ?? '', { decision: 'allow' });
+  await answer;
+  expect(dirs).toEqual([DIR, DIR]);
+
+  proc.emit({ type: 'stream_event', event: { type: 'content_block_delta' } });
+  await delivered();
+  expect(dirs.length).toBe(2);
+
+  proc.exit();
+  await live.closed;
+  expect(manager.live(SID)).toBeNull();
+  expect(dirs.length).toBe(3);
+  await manager.closeAll();
 });

@@ -162,6 +162,8 @@ async function installLocked(
     fsyncPath(extracted);
     const text = await scriptFrom(extracted);
     if (typeof text !== 'string') return text;
+    const refused = await checkUpgrade(extracted);
+    if (refused) return refused;
     writeFileSync(stagedScript, text);
     chmodSync(stagedScript, 0o755);
     fsyncPath(stagedScript);
@@ -241,6 +243,17 @@ export async function scriptFrom(binary: string): Promise<string | Failure> {
   if (code !== 0 || stdout === '')
     return fail('download_failed', `new binary could not print install.sh: ${stderr.trim() || `exit ${code}`}`);
   return stdout;
+}
+
+/** Runs `binary check-upgrade` against this machine's DB; a non-zero exit refuses the update. */
+async function checkUpgrade(binary: string): Promise<Failure | null> {
+  const proc = Bun.spawn([binary, 'check-upgrade'], { stdout: 'pipe', stderr: 'pipe' });
+  const [, stderr, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  return code === 0 ? null : fail('upgrade_refused', stderr.trim() || `exit ${code}`);
 }
 
 const ARCREMOTE_MEMBER = 'arcremote/arcremote';

@@ -19,14 +19,11 @@ import { cn } from '@/lib/utils';
 
 export const KEY_NAME_MAX = 60;
 
-// Fast enough that the machine shows up while the person is still looking at the terminal they pasted into.
-const CONNECT_POLL_MS = 2000;
-
 /** The three steps that put a machine on the list: a key, the install command carrying it, and the machine arriving. */
 export function ConnectMachine() {
   const queryClient = useQueryClient();
   const keys = useQuery({ queryKey: qk.keys, queryFn: listKeys });
-  const machines = useQuery({ queryKey: qk.machines, queryFn: listMachines, refetchInterval: CONNECT_POLL_MS });
+  const machines = useQuery({ queryKey: qk.machines, queryFn: listMachines });
   const [pickedId, setPickedId] = useState<string | null>(null);
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState('');

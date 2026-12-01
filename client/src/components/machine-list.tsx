@@ -31,7 +31,7 @@ import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui/toast';
 import { cn } from '@/lib/utils';
 
-const POLL_MS = 5000;
+// Polled only while an update runs: the update-timeout check below runs on each fetch.
 const POLL_UPDATING_MS = 2000;
 // A row names the folders worked in last; the rest are one click away on the machine's own page.
 const FOLDER_LINKS = 4;
@@ -52,13 +52,18 @@ export function MachineList() {
   const [updates, setUpdates] = useState<Record<string, PendingUpdate>>({});
   const [updateErrors, setUpdateErrors] = useState<Record<string, string>>({});
   const [deleting, setDeleting] = useState<MachineInfo | null>(null);
-  const [confirmingUpdate, setConfirmingUpdate] = useState<{ machine: MachineInfo; toVersion: string } | null>(null);
+  // `turnsRunning` is set when the machine refused a first try because sessions were mid-turn; confirming then forces it.
+  const [confirmingUpdate, setConfirmingUpdate] = useState<{
+    machine: MachineInfo;
+    toVersion: string;
+    turnsRunning?: string;
+  } | null>(null);
   const updating = Object.keys(updates).length > 0;
 
   const machines = useQuery({
     queryKey: qk.machines,
     queryFn: listMachines,
-    refetchInterval: updating ? POLL_UPDATING_MS : POLL_MS,
+    refetchInterval: updating ? POLL_UPDATING_MS : false,
   });
 
   const endUpdate = (id: string, error: string | null) => {
@@ -66,7 +71,7 @@ export function MachineList() {
     setUpdateErrors(({ [id]: _previous, ...rest }) => (error === null ? rest : { ...rest, [id]: error }));
   };
 
-  const startUpdate = async (machine: MachineInfo, toVersion: string) => {
+  const startUpdate = async (machine: MachineInfo, toVersion: string, force: boolean) => {
     setUpdateErrors(({ [machine.id]: _previous, ...rest }) => rest);
     setUpdates((current) => ({
       ...current,
@@ -78,8 +83,13 @@ export function MachineList() {
       },
     }));
     try {
-      const result = await updateMachine(machine.id);
-      if ('code' in result) endUpdate(machine.id, result.message);
+      const result = await updateMachine(machine.id, force);
+      if ('code' in result && result.code === 'turns_running') {
+        endUpdate(machine.id, null);
+        setConfirmingUpdate({ machine, toVersion, turnsRunning: result.message });
+      } else if ('code' in result) {
+        endUpdate(machine.id, result.message);
+      }
     } catch (error) {
       // The machine exits to restart on the new binary, which can cut this very response short; the poll decides then.
       if (error instanceof ApiError && error.code === 'machine_unavailable') return;
@@ -161,7 +171,8 @@ export function MachineList() {
               {confirmingUpdate?.toVersion}?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              arcremote restarts on the new version, which stops any running session on this machine.
+              {confirmingUpdate?.turnsRunning ??
+                'arcremote restarts on the new version, which stops any running session on this machine.'}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -169,11 +180,14 @@ export function MachineList() {
             <AlertDialogAction
               className="h-10 md:h-8"
               onClick={() => {
-                if (confirmingUpdate) void startUpdate(confirmingUpdate.machine, confirmingUpdate.toVersion);
+                if (confirmingUpdate) {
+                  const { machine, toVersion, turnsRunning } = confirmingUpdate;
+                  void startUpdate(machine, toVersion, turnsRunning !== undefined);
+                }
                 setConfirmingUpdate(null);
               }}
             >
-              Update
+              {confirmingUpdate?.turnsRunning ? 'Update anyway' : 'Update'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

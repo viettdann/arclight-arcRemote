@@ -3,9 +3,11 @@ import { dirname, join } from 'node:path';
 import type { UpdateResponse } from '@arcremote/shared/api';
 import { createApp } from './app';
 import { type ClaudeManifest, ensureClaudeBin, sdkClaudeCodeVersion } from './claude-bin';
-import { loadConfig } from './config';
-import { getOrCreateMachineId, openDb } from './db';
+import { ARCREMOTE_DB_FILE, arcremoteDataDir, loadConfig } from './config';
+import { checkArcremoteDbUpgrade, getOrCreateMachineId, openDb } from './db';
 import { EMBEDDED_CLAUDE_MANIFEST, EMBEDDED_INSTALL_SCRIPT, embeddedText, syncInstallScript } from './embedded';
+import { CLAUDE_OWNER_ENV } from './child-env';
+import { findPidsByEnv, isAlive, readStarttime, stopPids } from './proc';
 import { SessionManager, USAGE_TTL_MS } from './session/session-manager';
 import { TunnelClient } from './tunnel-client';
 import { applyUpdate, markArcremoteHealthy } from './update';
@@ -14,59 +16,10 @@ import { arcremoteIsRelease, arcremoteTarget, arcremoteVersion } from './version
 const CLOSE_IDLE_EVERY_MS = 60_000;
 // Long enough for the update response to cross the tunnel before the process exits and the service restarts it.
 const EXIT_AFTER_UPDATE_MS = 500;
+const ORPHAN_STOP_GRACE_MS = 3_000;
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const LSTART_RE = /^\s*[A-Z][a-z]{2} ([A-Z][a-z]{2}) +(\d{1,2}) (\d{2}):(\d{2}):(\d{2}) (\d{4})\s*$/;
-
-// macOS has no /proc; `ps -o lstart=` in the C locale and UTC gives the start as text, read here as epoch seconds.
-async function readStarttimeFromPs(pid: number): Promise<number | null> {
-  const proc = Bun.spawn(['ps', '-o', 'lstart=', '-p', String(pid)], {
-    env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' },
-    stdout: 'pipe',
-    stderr: 'ignore',
-  });
-  const [stdout, exitCode] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
-  // Only "no such pid" (exit 1, no output) means absent; any other failure must not read as a dead holder.
-  if (exitCode === 1 && stdout.trim() === '') return null;
-  const match = exitCode === 0 ? LSTART_RE.exec(stdout) : null;
-  const month = match ? MONTHS.indexOf(match[1] as string) : -1;
-  if (!match || month < 0) {
-    throw new Error(`arcremote-pid: ps exited ${exitCode} for pid ${pid} with output ${JSON.stringify(stdout)}`);
-  }
-  const [day, hour, minute, second, year] = match.slice(2).map(Number) as [number, number, number, number, number];
-  return Date.UTC(year, month, day, hour, minute, second) / 1000;
-}
-
-/** Linux: clock ticks since boot; macOS: epoch seconds. Only compare values this function returned. */
-async function readStarttime(pid: number): Promise<number | null> {
-  if (process.platform === 'darwin') return readStarttimeFromPs(pid);
-  let stat: string;
-  try {
-    stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
-  } catch {
-    return null;
-  }
-  // Split after the last ')': the command name may hold spaces and parentheses. Index 0 is field 3, the start is 22.
-  const close = stat.lastIndexOf(')');
-  const field =
-    close < 0
-      ? undefined
-      : stat
-          .slice(close + 1)
-          .trim()
-          .split(' ')[22 - 3];
-  if (field === undefined || !/^\d+$/.test(field)) return null;
-  const ticks = Number(field);
-  return Number.isSafeInteger(ticks) ? ticks : null;
-}
-
-// A pid alone can belong to an unrelated process after an unclean stop; the start time tells the two apart.
-async function isAlive(pid: number, starttime: number): Promise<boolean> {
-  return (await readStarttime(pid)) === starttime;
 }
 
 function readPidFile(path: string): { pid: number; starttime: number } | null {
@@ -127,15 +80,27 @@ async function start(): Promise<void> {
     process.exit(1);
   }
 
+  try {
+    // Only one arcremote runs per data directory, so anything still tagged with this machine was left by an earlier one that died.
+    const orphans = await findPidsByEnv(CLAUDE_OWNER_ENV, (value) => value.startsWith(`${machineId}/`));
+    if (orphans.length > 0) {
+      console.log(`arcremote: stopping ${orphans.length} process(es) left by an earlier run`);
+      await stopPids(orphans, ORPHAN_STOP_GRACE_MS);
+    }
+  } catch (error) {
+    console.warn(`arcremote: could not look for processes left by an earlier run: ${describe(error)}`);
+  }
+
   const manager = new SessionManager({
     db,
+    machineId,
     claudeBin,
     clientApp: `arcremote/${arcremoteVersion}`,
     log: (line) => console.log(line),
   });
 
   let updating = false;
-  const update = async (): Promise<UpdateResponse> => {
+  const update = async (force: boolean): Promise<UpdateResponse> => {
     if (!config.supervised || !arcremoteIsRelease) {
       return {
         code: 'not_supervised',
@@ -143,6 +108,13 @@ async function start(): Promise<void> {
       };
     }
     if (updating) return { code: 'update_in_progress', message: 'An update is already running on this machine.' };
+    const running = manager.runningTurns();
+    if (running > 0 && !force) {
+      return {
+        code: 'turns_running',
+        message: `${running} session${running === 1 ? ' is' : 's are'} in the middle of a turn; updating restarts arcremote and cuts ${running === 1 ? 'it' : 'them'} off.`,
+      };
+    }
     updating = true;
     const result = await applyUpdate({
       serverUrl: config.serverUrl,
@@ -234,8 +206,20 @@ async function main(): Promise<void> {
     }
     return;
   }
+  if (command === 'check-upgrade') {
+    try {
+      checkArcremoteDbUpgrade(join(arcremoteDataDir(), ARCREMOTE_DB_FILE));
+      console.log('ok');
+    } catch (error) {
+      console.error(describe(error));
+      process.exit(1);
+    }
+    return;
+  }
   if (command !== undefined) {
-    console.error(`arcremote: unknown command "${command}" (expected --version, install-script or check-config)`);
+    console.error(
+      `arcremote: unknown command "${command}" (expected --version, install-script, check-config or check-upgrade)`,
+    );
     process.exit(2);
   }
   await start();

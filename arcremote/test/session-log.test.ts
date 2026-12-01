@@ -224,6 +224,7 @@ test('an empty final thinking block is filled from its deltas and comes back thr
   const live = new LiveSession({
     db,
     sessionId: SID,
+    machineId: 'test-machine',
     dir: '/project',
     log,
     start: 'create',

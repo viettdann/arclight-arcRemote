@@ -11,14 +11,12 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 
-const MACHINES_POLL_MS = 5000;
-
 export const Route = createFileRoute('/')({
   component: HomePage,
 });
 
 function HomePage() {
-  const machines = useQuery({ queryKey: qk.machines, queryFn: listMachines, refetchInterval: MACHINES_POLL_MS });
+  const machines = useQuery({ queryKey: qk.machines, queryFn: listMachines });
   const [adding, setAdding] = useState(false);
   const list = machines.data;
   const online = list?.filter((machine) => machine.online).length ?? 0;

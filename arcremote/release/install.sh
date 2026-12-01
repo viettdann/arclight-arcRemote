@@ -186,6 +186,13 @@ rollback_failing_arcremote() {
   printf '%s %s\n' "$n" "$first" 2>/dev/null >"$START_ATTEMPTS" || return 0
   # The time window keeps a short network outage during start-up from rolling back a good build.
   [ "$n" -gt "$ROLLBACK_AFTER" ] && [ $((now - first)) -ge "$ROLLBACK_MIN_SECONDS" ] && [ -x "$ARCREMOTE_PREV" ] || return 0
+  # Exit 2 is a binary older than `check-upgrade`, which can't tell, so it is restored as before.
+  local rc=0
+  "$ARCREMOTE_PREV" check-upgrade >/dev/null || rc=$?
+  if [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; then
+    echo "arcremote-rollback: refused: ${v:-unknown} failed to start $((n - 1)) times, but the previous arcremote cannot open the database" >&2
+    return 0
+  fi
   mv -f "$ARCREMOTE_PREV" "$BIN"
   printf '%s\n' "${v:-unknown}" 2>/dev/null >"$ARCREMOTE_BAD" || true
   rm -f "$START_ATTEMPTS"
@@ -384,6 +391,11 @@ download() {
   chmod 755 "$BIN.new"
   # Gatekeeper blocks running a quarantined binary.
   if [ "$OS" = Darwin ]; then xattr -d com.apple.quarantine "$BIN.new" 2>/dev/null || true; fi
+  # Runs from $ROOT, not $DL_TMP: a noexec /tmp cannot run it.
+  if [ -f "$ENV_FILE" ] && ! (load_env && cd "$ROOT" && "$BIN.new" check-upgrade >/dev/null); then
+    rm -f "$BIN.new"
+    die "update refused by the new arcremote; kept the installed arcremote (see above)"
+  fi
   keep_previous_arcremote
   mv -f "$BIN.new" "$BIN"
   "$BIN" install-script >"$ROOT/install.sh.new" || die "arcremote could not print install.sh"

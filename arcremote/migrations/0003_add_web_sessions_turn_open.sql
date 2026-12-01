@@ -1,0 +1,1 @@
+ALTER TABLE `web_sessions` ADD `turn_open` integer DEFAULT false NOT NULL;

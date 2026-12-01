@@ -33,6 +33,7 @@ import {
   type SessionSummary,
   type SetModelResponse,
   type SetPermissionModeResponse,
+  type UpdateMachineRequest,
   type UpdateResponse,
 } from '@arcremote/shared/api';
 
@@ -133,6 +134,16 @@ export const qk = {
     ['machine', machineId, 'project', projectId, 'git', 'commit', hash] as const,
 };
 
+/** Matches every project's `qk.sessions` on a machine, which share no prefix that excludes the project's other keys. */
+export const isSessionListKey =
+  (machineId: string) =>
+  ({ queryKey }: { queryKey: readonly unknown[] }): boolean =>
+    queryKey.length === 5 &&
+    queryKey[0] === 'machine' &&
+    queryKey[1] === machineId &&
+    queryKey[2] === 'project' &&
+    queryKey[4] === 'sessions';
+
 export const listKeys = () => api<ApiKeyInfo[]>(ROUTES.keys);
 export const createKey = (name: string) => api<CreateKeyResponse>(ROUTES.keys, { method: 'POST', body: { name } });
 export const deleteKey = (id: string) => api<OkResponse>(ROUTES.key(id), { method: 'DELETE' });
@@ -151,7 +162,8 @@ export const getClaudeUsageHistory = (m: string) => api<ClaudeUsageHistoryRespon
 export const listDirs = (m: string, path?: string) => api<DirsResponse>(withQuery(machinePath(m, M.dirs), { path }));
 export const searchDirs = (m: string, root: string | undefined, q: string, signal?: AbortSignal) =>
   api<DirSearchResponse>(withQuery(machinePath(m, M.dirSearch), { root, q }), { signal });
-export const updateMachine = (m: string) => api<UpdateResponse>(machinePath(m, M.update), { method: 'POST' });
+export const updateMachine = (m: string, force: boolean) =>
+  api<UpdateResponse>(machinePath(m, M.update), { method: 'POST', body: { force } satisfies UpdateMachineRequest });
 
 export const listProjects = (m: string) => api<Project[]>(machinePath(m, M.projects));
 export const openProject = (m: string, path: string) =>

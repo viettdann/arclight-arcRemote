@@ -1,3 +1,5 @@
+import { EventEmitter } from 'node:events';
+import { MACHINES_CHANGED } from '@arcremote/shared/api';
 import type { Server, ServerWebSocket, WebSocketHandler } from 'bun';
 import {
   ARCREMOTE_TARGET_HEADER,
@@ -118,6 +120,8 @@ export class TunnelRegistry {
   private readonly revocations = new Map<string, number>();
 
   readonly websocket: WebSocketHandler<TunnelSocketData>;
+  /** Emits `MACHINES_CHANGED` when a machine connects or disconnects; routes that change machine rows emit it too. */
+  readonly changes = new EventEmitter().setMaxListeners(0);
 
   constructor(
     authorize: TunnelAuthorize,
@@ -356,6 +360,7 @@ export class TunnelRegistry {
     const waiters = this.waiters.get(machineId);
     if (waiters) for (const waiter of [...waiters]) waiter(conn);
     this.onConnected?.(machineId);
+    this.changes.emit(MACHINES_CHANGED);
   }
 
   private onClose(ws: Socket): void {
@@ -365,6 +370,7 @@ export class TunnelRegistry {
     clearInterval(conn.ping);
     // A replacement may already own the ID; only this socket's own entry goes.
     if (this.conns.get(conn.machineId) === conn) this.conns.delete(conn.machineId);
+    this.changes.emit(MACHINES_CHANGED);
     const streams = [...conn.streams.values()];
     conn.streams.clear();
     if (streams.length > 0) console.warn(`tunnel ${conn.machineId}: closed with ${streams.length} open request(s)`);

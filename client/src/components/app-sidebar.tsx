@@ -45,9 +45,6 @@ import {
 } from '@/components/ui/sidebar';
 import { cn } from '@/lib/utils';
 
-// Session state (running, needs input) changes without any action in this tab, so open projects re-list on a timer.
-const SESSIONS_POLL_MS = 10_000;
-
 // Hover is on the row, not the link, so the row stays lit while the pointer is on its actions button.
 const ROW_LINK_CLASS =
   'flex min-w-0 flex-1 rounded-md text-sm outline-none ring-sidebar-ring focus-visible:ring-2 group-hover/menu-sub-item:bg-sidebar-accent group-hover/menu-sub-item:text-sidebar-accent-foreground data-[status=active]:bg-sidebar-accent data-[status=active]:font-medium data-[status=active]:text-sidebar-accent-foreground';
@@ -329,7 +326,6 @@ function SessionList({
   const sessions = useQuery({
     queryKey: qk.sessions(machineId, projectId),
     queryFn: () => listSessions(machineId, projectId),
-    refetchInterval: SESSIONS_POLL_MS,
   });
 
   const all = sessions.data ?? [];

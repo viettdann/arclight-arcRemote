@@ -19,6 +19,7 @@ export const webSessions = sqliteTable('web_sessions', {
   model: text('model'),
   lastWriteMs: integer('last_write_ms'),
   createdAt: integer('created_at').notNull(),
+  turnOpen: integer('turn_open', { mode: 'boolean' }).notNull().default(false),
 });
 
 export const claudeUsageSamples = sqliteTable('claude_usage_samples', {

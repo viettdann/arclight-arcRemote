@@ -1,10 +1,12 @@
 import {
   type ApiErrorBody,
+  MACHINES_CHANGED,
   type MachineInfo,
   type OkResponse,
   RenameMachineRequest,
   ROUTES,
 } from '@arcremote/shared/api';
+import { changeStream } from '@arcremote/shared/change-stream';
 import { type ArcremoteManifest, isReleaseVersion } from '@arcremote/shared/release';
 import { Hono } from 'hono';
 import { deleteMachine, getMachine, listMachines, renameMachine, type ServerDb } from '../db';
@@ -56,10 +58,19 @@ export function machineRoutes(deps: MachineRouteDeps): Hono {
     return c.json(body);
   });
 
+  app.get(ROUTES.events, (c) =>
+    changeStream((send) => {
+      const onChange = () => send(MACHINES_CHANGED, {});
+      registry.changes.on(MACHINES_CHANGED, onChange);
+      return () => registry.changes.off(MACHINES_CHANGED, onChange);
+    }, c.req.raw.signal),
+  );
+
   app.patch('/api/machines/:id', async (c) => {
     const parsed = RenameMachineRequest.safeParse(await c.req.json().catch(() => undefined));
     if (!parsed.success) return c.json(invalidRequest(parsed.error.issues), 400);
     if (!renameMachine(db, c.req.param('id'), parsed.data.name)) return c.json(unknownMachine, 404);
+    registry.changes.emit(MACHINES_CHANGED);
     return c.json({ ok: true } satisfies OkResponse);
   });
 
@@ -68,6 +79,7 @@ export function machineRoutes(deps: MachineRouteDeps): Hono {
     if (!deleteMachine(db, id)) return c.json(unknownMachine, 404);
     // After the row is gone, so the claim is released before the machine can reconnect.
     registry.disconnect([id]);
+    registry.changes.emit(MACHINES_CHANGED);
     return c.json({ ok: true } satisfies OkResponse);
   });
 

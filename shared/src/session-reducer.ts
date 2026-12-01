@@ -1,7 +1,7 @@
 import type { ModelInfo, SlashCommand } from '@anthropic-ai/claude-agent-sdk';
 import type { PermissionMode, SessionRunState } from './api';
-import { PermissionModeSchema } from './api';
-import type { LogEvent, PendingRequest } from './events';
+import { CLAUDE_USAGE_WINDOW_LABELS, PermissionModeSchema } from './api';
+import type { LogEvent, McpServerFailure, PendingRequest } from './events';
 import { startupFailureText } from './startup-failure';
 
 export type TranscriptImage = { mediaType: string; data: string } | { url: string };
@@ -18,6 +18,7 @@ export type TranscriptItem =
   | (ItemBase & { kind: 'thinking'; text: string })
   | (ItemBase & { kind: 'tool'; toolUseId: string; name: string; input: unknown })
   | (ItemBase & { kind: 'error'; text: string })
+  | (ItemBase & { kind: 'rate_limit'; window: string | null; resetsAt: number | null })
   | (ItemBase & { kind: 'compaction'; trigger: string | null; preTokens: number | null });
 
 /** A content block still streaming; replaced by a transcript item when its `assistant` message arrives. */
@@ -523,9 +524,33 @@ function reduceMessage(state: SessionState, seq: number, message: Loose): Sessio
     case 'system':
       // A stored system entry carries its fields either on the entry or inside `message`.
       return reduceSystem(state, id, message.subtype === undefined ? inner : message);
+    case 'rate_limit_event':
+      return reduceRateLimit(state, id, message);
     default:
       return state;
   }
+}
+
+// Only a refusal is shown: `allowed` and `allowed_warning` arrive on ordinary turns and only move the usage ring.
+function reduceRateLimit(state: SessionState, id: string, message: Loose): SessionState {
+  const info = isObject(message.rate_limit_info) ? message.rate_limit_info : {};
+  if (info.status !== 'rejected') return state;
+  const type = str(info.rateLimitType);
+  const window =
+    type === undefined
+      ? null
+      : type in CLAUDE_USAGE_WINDOW_LABELS
+        ? CLAUDE_USAGE_WINDOW_LABELS[type as keyof typeof CLAUDE_USAGE_WINDOW_LABELS]
+        : type;
+  // The event gives the reset in epoch seconds.
+  const resetsAt = typeof info.resetsAt === 'number' ? info.resetsAt * 1000 : null;
+  const item: TranscriptItem = { kind: 'rate_limit', id, parentToolUseId: null, window, resetsAt };
+  return { ...state, items: [...state.items, item] };
+}
+
+function mcpFailureText(server: McpServerFailure): string {
+  if (server.status === 'pending') return `MCP server ${server.name} did not connect within 30 seconds.`;
+  return `MCP server ${server.name} failed to start${server.error ? `: ${server.error}` : '.'}`;
 }
 
 export function reduceSession(state: SessionState, event: LogEvent): SessionState {
@@ -557,5 +582,14 @@ export function reduceSession(state: SessionState, event: LogEvent): SessionStat
         requests: state.requests.filter((r) => r.requestId !== event.requestId),
         lastSeq: event.seq,
       };
+    case 'mcp_failures': {
+      const items: TranscriptItem[] = event.servers.map((server) => ({
+        kind: 'error',
+        id: `mcp-${event.seq}-${server.name}`,
+        parentToolUseId: null,
+        text: mcpFailureText(server),
+      }));
+      return { ...state, items: [...state.items, ...items], lastSeq: event.seq };
+    }
   }
 }

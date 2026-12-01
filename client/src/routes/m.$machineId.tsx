@@ -8,10 +8,8 @@ import { GitPanelProvider } from '@/components/git-panel';
 import { PageHeader } from '@/components/page-header';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import { useSessionListEvents } from '@/hooks/use-change-stream';
 import { cn } from '@/lib/utils';
-
-// Short enough that a machine coming back replaces the offline notice without a reload.
-const MACHINES_POLL_MS = 4000;
 
 export const Route = createFileRoute('/m/$machineId')({
   component: MachineLayout,
@@ -19,8 +17,9 @@ export const Route = createFileRoute('/m/$machineId')({
 
 function MachineLayout() {
   const { machineId } = Route.useParams();
-  const machines = useQuery({ queryKey: qk.machines, queryFn: listMachines, refetchInterval: MACHINES_POLL_MS });
+  const machines = useQuery({ queryKey: qk.machines, queryFn: listMachines });
   const machine = machines.data?.find((entry) => entry.id === machineId);
+  useSessionListEvents(machine?.online ? machineId : null);
 
   let body: ReactNode;
   if (machine?.online) {
