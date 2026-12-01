@@ -7,6 +7,7 @@
 - `arcremote check-upgrade` exits non-zero when this binary cannot open the machine's database because a newer arcremote migrated it. A self-update and `install.sh update` run it on the new binary before installing it, and refuse the update when it fails (`upgrade_refused`). The automatic rollback runs it on the previous binary and keeps the failing build when the previous one cannot open the database.
 - A session's log reports MCP servers that failed to start or are still connecting 30 seconds after the session starts (`mcp_failures` event).
 - `POST /update` takes `{ "force": true }`. Without it, a machine with sessions in the middle of a turn answers `turns_running` and does not update.
+- `GET /projects/:pid/commands` returns the `/` commands a session in that folder offers (built-ins, user and project commands and skills, plugin skills), without the terminal-only ones, so a new chat can list them before its first message. Claude Code is started in the folder just to ask, and the answer is kept for 5 minutes or until a session there reports a newer list. Terminal-only names are known once a session on the machine has sent a message.
 - `GET /events` streams a `sessions_changed` SSE event with `{ "projectId" }` whenever that project's session list would read differently: a session starts, exits, changes run state, opens or settles a permission request, finishes a turn, or is forked, renamed, tagged, archived, deleted or given a new permission mode or model. A comment heartbeat is sent every 15 seconds.
 
 ### Changed

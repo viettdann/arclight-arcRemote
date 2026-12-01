@@ -3,6 +3,7 @@ import {
   type ApprovalDecision,
   type ClaudeUsageHistoryResponse,
   type ClaudeUsageResponse,
+  type CommandsResponse,
   type ContextUsageResponse,
   type CreateKeyResponse,
   type DirSearchResponse,
@@ -122,6 +123,7 @@ export const qk = {
     ['machine', machineId, 'project', projectId, 'session', sessionId, 'context'] as const,
   mentions: (machineId: string, projectId: string, q: string) =>
     ['machine', machineId, 'project', projectId, 'mentions', q] as const,
+  commands: (machineId: string, projectId: string) => ['machine', machineId, 'project', projectId, 'commands'] as const,
   git: (machineId: string, projectId: string) => ['machine', machineId, 'project', projectId, 'git'] as const,
   gitStatus: (machineId: string, projectId: string) =>
     ['machine', machineId, 'project', projectId, 'git', 'status'] as const,
@@ -241,6 +243,7 @@ export const resolveRequest = (
 /** The SSE endpoint; opened with `EventSource`, which resumes by `Last-Event-ID` on its own. */
 export const eventsUrl = (m: string, pid: string, sid: string) => machinePath(m, M.events(pid, sid));
 
+export const listCommands = (m: string, pid: string) => api<CommandsResponse>(machinePath(m, M.commands(pid)));
 export const listMentions = (m: string, pid: string, q: string, signal?: AbortSignal) =>
   api<MentionsResponse>(withQuery(machinePath(m, M.mentions(pid)), { q }), { signal });
 

@@ -1,5 +1,6 @@
 import { stat } from 'node:fs/promises';
 import {
+  type CommandsResponse,
   GIT_LOG_DEFAULT_LIMIT,
   GIT_LOG_MAX_LIMIT,
   GitCheckoutRequest,
@@ -79,6 +80,12 @@ export function projectRoutes(deps: AppDeps): Hono {
       }
       throw error;
     }
+  });
+
+  app.get('/projects/:pid/commands', async (c) => {
+    const project = getProject(db, c.req.param('pid'));
+    if (!project) return projectNotFound(c);
+    return c.json((await deps.manager.commands(project.path)) satisfies CommandsResponse);
   });
 
   // Every git route resolves the project first, then maps the two git failures onto their documented codes.

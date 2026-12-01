@@ -6,6 +6,7 @@ import type {
   Options,
   SDKMessage,
   SessionMessage,
+  SlashCommand,
 } from '@anthropic-ai/claude-agent-sdk';
 import { ResolveRequestBody, SESSIONS_CHANGED } from '@arcremote/shared/api';
 import {
@@ -14,6 +15,7 @@ import {
   insertWebSession,
   listClaudeUsageSamples,
   openDb,
+  putKnownTerminalCommands,
   recordClaudeUsageSample,
 } from '../src/db';
 import type { QueryFn } from '../src/session/live-session';
@@ -67,8 +69,10 @@ class FakeProcess {
     if (this.exitOnClose) this.exit();
   }
 
-  async initializationResult(): Promise<{ commands: never[]; models: never[] }> {
-    return { commands: [], models: [] };
+  commands: SlashCommand[] = [];
+
+  async initializationResult(): Promise<{ commands: SlashCommand[]; models: never[] }> {
+    return { commands: this.commands, models: [] };
   }
 
   async *[Symbol.asyncIterator](): AsyncGenerator<SDKMessage, void> {
@@ -99,7 +103,7 @@ function userTurn(uuid: string, text: string): SessionMessage {
 }
 
 // Claude Code's store as the manager sees it: a transcript and its modification time, both changed by the test.
-function setup(options: { exitOnClose?: boolean; db?: ArcremoteDb; usage?: unknown } = {}) {
+function setup(options: { exitOnClose?: boolean; db?: ArcremoteDb; usage?: unknown; commands?: SlashCommand[] } = {}) {
   const db = options.db ?? openDb(':memory:');
   const processes: FakeProcess[] = [];
   const store: { transcript: SessionMessage[]; lastModified: number | undefined } = {
@@ -108,6 +112,7 @@ function setup(options: { exitOnClose?: boolean; db?: ArcremoteDb; usage?: unkno
   };
   const query = ((params: { options: Options }) => {
     const proc = new FakeProcess(params.options, options.exitOnClose ?? true);
+    if (options.commands !== undefined) proc.commands = options.commands;
     if (options.usage !== undefined) {
       Object.assign(proc, { usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => options.usage });
     }
@@ -419,6 +424,35 @@ test('sendNow on an idle session sends a plain turn', async () => {
   await live.sendNow('hello', []);
 
   expect(proc.calls).toEqual(['send:next']);
+  await manager.closeAll();
+});
+
+function command(name: string): SlashCommand {
+  return { name, description: '', argumentHint: '' };
+}
+
+test('commands are probed once in the project folder, cached, and returned without terminal-only names', async () => {
+  const db = openDb(':memory:');
+  putKnownTerminalCommands(db, ['exit']);
+  const { manager, processes } = setup({ db, commands: [command('exit'), command('arc-kit:debug')] });
+
+  const [first, second] = await Promise.all([manager.commands(DIR), manager.commands(DIR)]);
+  await manager.commands(DIR);
+
+  expect(first.map((c) => c.name)).toEqual(['arc-kit:debug']);
+  expect(second).toEqual(first);
+  expect(processes).toHaveLength(1);
+  expect((processes[0] as FakeProcess).options.cwd).toBe(DIR);
+});
+
+test("a live session's commands and terminal-only names serve its folder without a probe", async () => {
+  const { manager, processes } = setup({ commands: [command('exit'), command('review')] });
+  await manager.ensureLive(DIR, SID, { create: { permissionMode: 'default' } });
+  (processes[0] as FakeProcess).emit({ type: 'system', subtype: 'init', terminal_slash_commands: ['exit'] });
+  await Bun.sleep(0);
+
+  expect((await manager.commands(DIR)).map((c) => c.name)).toEqual(['review']);
+  expect(processes).toHaveLength(1);
   await manager.closeAll();
 });
 

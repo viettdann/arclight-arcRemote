@@ -90,11 +90,24 @@ export function getKnownModels(db: ArcremoteDb): ModelInfo[] {
 }
 
 export function putKnownModels(db: ArcremoteDb, models: ModelInfo[]): void {
-  const value = JSON.stringify(models);
-  db.insert(meta)
-    .values({ key: KNOWN_MODELS_KEY, value })
-    .onConflictDoUpdate({ target: meta.key, set: { value } })
-    .run();
+  putMetaJson(db, KNOWN_MODELS_KEY, models);
+}
+
+const KNOWN_TERMINAL_COMMANDS_KEY = 'known_terminal_commands';
+
+/** The terminal-only command names the last session's `init` reported; empty until a session has sent a message. */
+export function getKnownTerminalCommands(db: ArcremoteDb): string[] {
+  const row = db.select({ value: meta.value }).from(meta).where(eq(meta.key, KNOWN_TERMINAL_COMMANDS_KEY)).get();
+  return row ? (JSON.parse(row.value) as string[]) : [];
+}
+
+export function putKnownTerminalCommands(db: ArcremoteDb, names: string[]): void {
+  putMetaJson(db, KNOWN_TERMINAL_COMMANDS_KEY, names);
+}
+
+function putMetaJson(db: ArcremoteDb, key: string, data: unknown): void {
+  const value = JSON.stringify(data);
+  db.insert(meta).values({ key, value }).onConflictDoUpdate({ target: meta.key, set: { value } }).run();
 }
 
 // The usage page looks back five weekly windows.

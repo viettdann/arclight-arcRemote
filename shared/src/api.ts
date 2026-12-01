@@ -27,6 +27,7 @@ export const ROUTES = {
     projects: '/projects',
     project: (pid: string) => `/projects/${seg(pid)}`,
     mentions: (pid: string) => `/projects/${seg(pid)}/mentions`,
+    commands: (pid: string) => `/projects/${seg(pid)}/commands`,
     gitStatus: (pid: string) => `/projects/${seg(pid)}/git/status`,
     gitDiff: (pid: string) => `/projects/${seg(pid)}/git/diff`,
     gitLog: (pid: string) => `/projects/${seg(pid)}/git/log`,
@@ -132,6 +133,16 @@ export const ModelsResponse = z.array(
   }),
 );
 export type ModelsResponse = z.infer<typeof ModelsResponse>;
+
+/** The slice of the SDK's `SlashCommand` the `/` menu reads; the route returns the whole entries, terminal-only ones left out. */
+export const CommandsResponse = z.array(
+  z.looseObject({
+    name: z.string(),
+    description: z.string(),
+    argumentHint: z.string(),
+  }),
+);
+export type CommandsResponse = z.infer<typeof CommandsResponse>;
 
 /** The Claude plan's rate-limit windows; `available` is false for API keys, 3P providers, or a failed read (`error`). */
 /** The label of each plan window, by the key Claude Code reports it under. */

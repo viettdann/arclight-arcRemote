@@ -6,6 +6,7 @@ import { Composer } from '@/components/chat/composer';
 import { ChatNotFound, Transcript } from '@/components/chat/transcript';
 import { GitPanelButton } from '@/components/git-panel';
 import { PageHeader } from '@/components/page-header';
+import { useProjectCommands } from '@/hooks/use-project-commands';
 
 export const Route = createFileRoute('/m/$machineId/p/$projectId/new')({
   component: NewSessionPage,
@@ -20,6 +21,7 @@ function NewSessionPage() {
     queryFn: () => listSessions(machineId, projectId),
   });
   const projectMissing = sessions.error instanceof ApiError && sessions.error.code === 'project_not_found';
+  const commands = useProjectCommands(machineId, projectId, initialSessionState, !projectMissing).length > 0;
 
   const openSession = (sessionId: string) =>
     navigate({
@@ -43,7 +45,7 @@ function NewSessionPage() {
         />
       ) : (
         <>
-          <Transcript state={initialSessionState} connection="open" loaded tasks={[]} />
+          <Transcript state={initialSessionState} connection="open" loaded tasks={[]} commands={commands} />
           <Composer
             // A draft belongs to one folder, so moving to another folder's new-session page starts from that folder's draft.
             key={projectId}

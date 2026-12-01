@@ -16,6 +16,7 @@ import type { McpServerFailure, PendingRequest, RequestOutcome } from '@arcremot
 import { claudeChildEnv, claudeOwner, CLAUDE_OWNER_ENV } from '../child-env';
 import {
   putKnownModels,
+  putKnownTerminalCommands,
   putTaskEvent,
   putThinkingSummary,
   setWebSessionModel,
@@ -56,6 +57,8 @@ export interface LiveSessionOptions {
   /** The machine id, tagged on Claude Code and its tools so they can be found and stopped with the session. */
   machineId: string;
   onRateLimit?: (info: SDKRateLimitInfo) => void;
+  /** Called with every command list the process reports, so a new chat in the same folder can offer it. */
+  onCommands?: (commands: SlashCommand[]) => void;
   /** Called when what the session list shows of this session changes: run state, an open request, a finished turn. */
   onChange?: () => void;
   logLine?: (line: string) => void;
@@ -147,6 +150,7 @@ export class LiveSession {
   private readonly logLine: (line: string) => void;
   private readonly owner: string;
   private readonly onRateLimit: (info: SDKRateLimitInfo) => void;
+  private readonly onCommands: (commands: SlashCommand[]) => void;
   private readonly onChange: () => void;
   private runState: SessionRunState = 'idle';
   private liveTasks = 0;
@@ -171,6 +175,7 @@ export class LiveSession {
     this.logLine = options.logLine ?? (() => {});
     this.owner = claudeOwner(options.machineId, options.sessionId);
     this.onRateLimit = options.onRateLimit ?? (() => {});
+    this.onCommands = options.onCommands ?? (() => {});
     this.onChange = options.onChange ?? (() => {});
     this.closed = new Promise<void>((resolve) => {
       this.resolveClosed = resolve;
@@ -450,6 +455,7 @@ export class LiveSession {
       const init = await this.query.initializationResult();
       if (this.exited) return;
       this.commands = init.commands;
+      this.onCommands(init.commands);
       this.models = init.models;
       if (init.models.length > 0) putKnownModels(this.db, init.models);
       this.appendCapabilities();
@@ -566,10 +572,12 @@ export class LiveSession {
       putTaskEvent(this.db, this.sessionId, message);
     } else if (message.subtype === 'commands_changed') {
       this.commands = message.commands;
+      this.onCommands(message.commands);
     } else if (message.subtype === 'init') {
       const terminal = message.terminal_slash_commands ?? [];
       if (terminal.join('\n') === this.terminalCommands.join('\n')) return;
       this.terminalCommands = terminal;
+      putKnownTerminalCommands(this.db, terminal);
       // Only `init` names the terminal-only commands, and it can arrive after the first `capabilities` event.
       if (this.models.length > 0 || this.commands.length > 0) this.appendCapabilities();
     }

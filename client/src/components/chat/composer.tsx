@@ -70,6 +70,7 @@ import {
 import { InputGroup, InputGroupAddon, InputGroupTextarea } from '@/components/ui/input-group';
 import { toast } from '@/components/ui/toast';
 import { useDebounced } from '@/hooks/use-debounced';
+import { useProjectCommands } from '@/hooks/use-project-commands';
 import { ContextMeter } from './context-meter';
 import { loadDraftImages, saveDraftImages } from './draft-images';
 
@@ -627,10 +628,7 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
     addFiles(files);
   };
 
-  const commands = useMemo(
-    () => state.commands.filter((command) => !state.terminalCommands.includes(command.name)),
-    [state.commands, state.terminalCommands],
-  );
+  const commands = useProjectCommands(machineId, projectId, state);
   // The command menu follows a `/` that starts the input; the file menu follows the `@` word the caret is in.
   const slashQuery = /^\/(\S*)$/.exec(text)?.[1]?.toLowerCase() ?? null;
   const mentionQuery = slashQuery === null ? (/(?:^|\s)@([^\s@]*)$/.exec(text.slice(0, caret))?.[1] ?? null) : null;

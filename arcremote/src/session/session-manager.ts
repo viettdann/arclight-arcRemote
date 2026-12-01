@@ -10,6 +10,7 @@ import {
   type SDKRateLimitInfo,
   type SDKUserMessage,
   type SessionMessage,
+  type SlashCommand,
 } from '@anthropic-ai/claude-agent-sdk';
 import {
   CLAUDE_USAGE_WINDOW_LABELS,
@@ -23,6 +24,7 @@ import {
   type ArcremoteDb,
   type ClaudeUsageSample,
   getKnownModels,
+  getKnownTerminalCommands,
   getWebSession,
   insertWebSession,
   putKnownModels,
@@ -40,6 +42,8 @@ const COLD_GRACE_MS = 5_000;
 const PROBE_TIMEOUT_MS = 60_000;
 // Each read starts a Claude Code process, so viewers polling the ring share one read per window.
 export const USAGE_TTL_MS = 5 * 60_000;
+// A folder's skills, commands and plugins change outside arcremote, so a probed list is read again after this.
+const COMMANDS_TTL_MS = 5 * 60_000;
 // While live sessions report rate limits the timer skips its probe, but the windows they don't report get read at least this often.
 const USAGE_STALE_MS = 30 * 60_000;
 
@@ -141,6 +145,9 @@ export class SessionManager {
   private readonly cold = new Map<string, SessionLog>();
   private readonly loading = new Map<string, Promise<SessionLog>>();
   private probingModels: Promise<ModelInfo[]> | undefined;
+  // By project dir: the last list a probe or a live session there reported, and the probe in flight.
+  private readonly cachedCommands = new Map<string, { commands: SlashCommand[]; at: number }>();
+  private readonly probingCommands = new Map<string, Promise<SlashCommand[]>>();
   private probingUsage: Promise<ClaudeUsageResponse> | undefined;
   private cachedUsage: ClaudeUsageResponse | undefined;
   private rateLimitAt = 0;
@@ -174,16 +181,48 @@ export class SessionManager {
   }
 
   private async probeModels(): Promise<ModelInfo[]> {
-    const models = await this.probe('models', 'claude models:', (q) => q.supportedModels());
+    const models = await this.probe(homedir(), 'models', 'claude models:', (q) => q.supportedModels());
     if (models.length > 0) putKnownModels(this.db, models);
     return models;
+  }
+
+  /** The `/` commands a session in `dir` offers, without the terminal-only ones; before a session there reports them, one is started just to ask. */
+  async commands(dir: string): Promise<SlashCommand[]> {
+    const cached = this.cachedCommands.get(dir);
+    let commands: SlashCommand[];
+    if (cached && Date.now() - cached.at < COMMANDS_TTL_MS) {
+      commands = cached.commands;
+    } else {
+      let probing = this.probingCommands.get(dir);
+      if (probing === undefined) {
+        probing = this.probe(
+          dir,
+          'commands',
+          'claude commands:',
+          async (q) => (await q.initializationResult()).commands,
+        )
+          .then((probed) => {
+            this.noteCommands(dir, probed);
+            return probed;
+          })
+          .finally(() => this.probingCommands.delete(dir));
+        this.probingCommands.set(dir, probing);
+      }
+      commands = await probing;
+    }
+    const terminal = new Set(getKnownTerminalCommands(this.db));
+    return commands.filter((command) => !terminal.has(command.name));
+  }
+
+  private noteCommands(dir: string, commands: SlashCommand[]): void {
+    this.cachedCommands.set(dir, { commands, at: Date.now() });
   }
 
   /** The plan's rate-limit windows, read at most once per `USAGE_TTL_MS`; a failed read is cached as unavailable too. */
   async usage(): Promise<ClaudeUsageResponse> {
     const cached = this.cachedUsage;
     if (cached && Date.now() - cached.checkedAt < USAGE_TTL_MS) return cached;
-    this.probingUsage ??= this.probe('usage', 'claude usage:', (q) =>
+    this.probingUsage ??= this.probe(homedir(), 'usage', 'claude usage:', (q) =>
       q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET(),
     )
       .then(
@@ -269,8 +308,9 @@ export class SessionManager {
 
   /** Starts Claude Code without sending a message, runs one control request on it, and closes it. */
   private async probe<T>(
-    what: 'models' | 'usage',
-    logKey: 'claude models:' | 'claude usage:',
+    cwd: string,
+    what: 'models' | 'usage' | 'commands',
+    logKey: 'claude models:' | 'claude usage:' | 'claude commands:',
     read: (q: Query) => Promise<T>,
   ): Promise<T> {
     let release = () => {};
@@ -285,7 +325,7 @@ export class SessionManager {
         }),
       },
       options: {
-        cwd: homedir(),
+        cwd,
         persistSession: false,
         ...(this.claudeBin ? { pathToClaudeCodeExecutable: this.claudeBin } : {}),
         env: claudeChildEnv(claudeOwner(this.machineId, 'probe'), { CLAUDE_AGENT_SDK_CLIENT_APP: this.clientApp }),
@@ -464,6 +504,7 @@ export class SessionManager {
         query: this.query,
         machineId: this.machineId,
         onRateLimit: (info) => this.noteRateLimit(info),
+        onCommands: (commands) => this.noteCommands(dir, commands),
         onChange: () => this.notifySessionsChanged(dir),
         logLine: this.logLine,
       });

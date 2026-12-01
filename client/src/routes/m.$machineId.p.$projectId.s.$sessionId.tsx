@@ -12,6 +12,7 @@ import { GitPanelButton } from '@/components/git-panel';
 import { PageHeader } from '@/components/page-header';
 import { SessionActions } from '@/components/session-actions';
 import { Button } from '@/components/ui/button';
+import { useProjectCommands } from '@/hooks/use-project-commands';
 import { useSessionStream } from '@/session/use-session-stream';
 
 export const Route = createFileRoute('/m/$machineId/p/$projectId/s/$sessionId')({
@@ -51,7 +52,8 @@ function SessionChat({ machineId, projectId, sessionId }: { machineId: string; p
   const title = session ? (session.customTitle ?? session.summary).trim() || 'Untitled session' : 'Session';
   const subtitle = session ? (session.kind === 'local' ? 'Local session' : session.gitBranch) : undefined;
   const requests = session?.kind === 'local' ? [] : state.requests;
-  const commands = state.commands.some((command) => !state.terminalCommands.includes(command.name));
+  const commands =
+    useProjectCommands(machineId, projectId, state, session !== undefined && session.kind !== 'local').length > 0;
   const hasTasks = state.tasks.some((task) => !task.ambient);
   const { items, toolResults, taskRuns, tasks } = state;
   const runState = state.state;
