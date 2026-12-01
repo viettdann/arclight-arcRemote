@@ -40,6 +40,10 @@ jobs:
   docker:
     if: github.event_name == 'push'
     needs: check
+    # Serializes the develop and tag builds of one commit so the last :develop push bundles the new stable tag.
+    concurrency:
+      group: docker-${{ github.sha }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -57,7 +61,13 @@ jobs:
         run: |
           set -eu
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
-          if [ "$REF_TYPE" = tag ]; then tags="$REF_NAME release"; else tags=develop; fi
+          if [ "$REF_TYPE" = tag ]; then
+            tags="$REF_NAME release"
+            develop_sha=$(git ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" refs/heads/develop | cut -f1)
+            if [ "$develop_sha" = "$GITHUB_SHA" ]; then tags="$tags develop"; fi
+          else
+            tags=develop
+          fi
           args=()
           for tag in $tags; do args+=(-t "$image:$tag"); done
           echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
