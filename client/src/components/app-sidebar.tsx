@@ -273,7 +273,10 @@ function ProjectRow({
           {open ? (
             <FolderOpenIcon className="text-muted-foreground" />
           ) : (
-            <FolderIcon className="text-muted-foreground" />
+            <span className="relative flex shrink-0">
+              <FolderIcon className="text-muted-foreground" />
+              <FolderActivityDot activity={project.activity} />
+            </span>
           )}
           <span className="min-w-0 flex-1 truncate font-medium">{project.name}</span>
         </CollapsibleTrigger>
@@ -447,6 +450,25 @@ function SessionState({ state }: { state: SessionSummary['state'] }) {
         Needs input
       </span>
     );
+  }
+  return null;
+}
+
+// Ringed in the row's background so it cuts into the folder's corner instead of blurring into its stroke.
+const FOLDER_DOT_CLASS =
+  'absolute -top-0.5 -right-0.5 size-2 rounded-full ring-2 ring-sidebar group-hover/menu-button:ring-sidebar-accent';
+
+function FolderActivityDot({ activity }: { activity: Project['activity'] }) {
+  if (activity === 'requires_action') {
+    return (
+      <span className={cn(FOLDER_DOT_CLASS, 'flex')}>
+        <span className="absolute inset-0 animate-ping rounded-full bg-primary opacity-75" />
+        <span className="relative size-2 rounded-full bg-primary" />
+      </span>
+    );
+  }
+  if (activity === 'running') {
+    return <span className={cn(FOLDER_DOT_CLASS, 'animate-pulse bg-foreground/60')} />;
   }
   return null;
 }

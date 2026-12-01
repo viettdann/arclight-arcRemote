@@ -9,6 +9,7 @@
 - `POST /update` takes `{ "force": true }`. Without it, a machine with sessions in the middle of a turn answers `turns_running` and does not update.
 - `GET /projects/:pid/commands` returns the `/` commands a session in that folder offers (built-ins, user and project commands and skills, plugin skills), without the terminal-only ones, so a new chat can list them before its first message. Claude Code is started in the folder just to ask, and the answer is kept for 5 minutes or until a session there reports a newer list. Terminal-only names are known once a session on the machine has sent a message.
 - `GET /events` streams a `sessions_changed` SSE event with `{ "projectId" }` whenever that project's session list would read differently: a session starts, exits, changes run state, opens or settles a permission request, finishes a turn, or is forked, renamed, tagged, archived, deleted or given a new permission mode or model. A comment heartbeat is sent every 15 seconds.
+- `GET /projects` gives each folder an `activity` of `requires_action` when one of its sessions waits on the user, else `running` when one is mid-turn; it is absent while every session there is idle. A change to it is announced by that folder's `sessions_changed` event.
 
 ### Changed
 

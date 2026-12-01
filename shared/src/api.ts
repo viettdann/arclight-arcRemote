@@ -228,7 +228,14 @@ export const DirsResponse = z.object({
 });
 export type DirsResponse = z.infer<typeof DirsResponse>;
 
-export const Project = z.object({ id: z.string(), path: z.string(), name: z.string(), lastOpenedAt: z.number() });
+export const Project = z.object({
+  id: z.string(),
+  path: z.string(),
+  name: z.string(),
+  lastOpenedAt: z.number(),
+  // Absent from an older arcremote and while no session in the folder is mid-turn.
+  activity: SessionStateSchema.exclude(['idle']).optional(),
+});
 export type Project = z.infer<typeof Project>;
 export const ListProjectsResponse = z.array(Project);
 export const OpenProjectRequest = z.object({ path: z.string().min(1) });

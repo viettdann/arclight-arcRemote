@@ -622,3 +622,19 @@ test('the manager emits sessions_changed when a permission request opens and set
   expect(dirs.length).toBe(3);
   await manager.closeAll();
 });
+
+test('activityIn reports a session waiting on the user over one mid-turn in the same dir', async () => {
+  const { manager, processes } = setup();
+  const running = await manager.ensureLive(DIR, SID, { create: { permissionMode: 'default' } });
+  await manager.ensureLive(DIR, '33333333-3333-4333-8333-333333333333', { create: { permissionMode: 'default' } });
+  expect(manager.activityIn(DIR)).toBeUndefined();
+
+  running.send('work', []);
+  expect(manager.activityIn(DIR)).toBe('running');
+  expect(manager.activityIn('/elsewhere')).toBeUndefined();
+
+  processes[1]?.emit({ type: 'system', subtype: 'session_state_changed', state: 'requires_action' });
+  await delivered();
+  expect(manager.activityIn(DIR)).toBe('requires_action');
+  await manager.closeAll();
+});

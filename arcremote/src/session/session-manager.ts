@@ -16,6 +16,7 @@ import {
   CLAUDE_USAGE_WINDOW_LABELS,
   type ClaudeUsageResponse,
   type PermissionMode,
+  type Project,
   SESSIONS_CHANGED,
   type SessionRunState,
 } from '@arcremote/shared/api';
@@ -399,6 +400,16 @@ export class SessionManager {
 
   liveIn(dir: string): LiveSession[] {
     return [...this.lives.values()].filter((session) => session.dir === dir);
+  }
+
+  /** The most urgent run state among the dir's live sessions: a request waiting on the user outranks a running turn. */
+  activityIn(dir: string): Project['activity'] {
+    let activity: Project['activity'];
+    for (const session of this.liveIn(dir)) {
+      if (session.state === 'requires_action') return 'requires_action';
+      if (session.state === 'running') activity = 'running';
+    }
+    return activity;
   }
 
   stateOf(sessionId: string): SessionRunState | null {

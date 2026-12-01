@@ -8,13 +8,13 @@ const RETRY_MS = [1_000, 2_000, 5_000, 10_000];
 // An arcremote older than its `/events` route never opens the stream, so its lists are refreshed on this beat instead.
 const REFRESH_WHILE_DOWN_MS = 10_000;
 
-type KeyFor = (data: string) => QueryKey | null;
+type KeysFor = (data: string) => QueryKey[];
 
 // Events carry no rows: they mark queries stale, and TanStack Query refetches the ones on screen.
 function openChangeStream(
   qc: QueryClient,
   url: string,
-  listeners: Record<string, KeyFor>,
+  listeners: Record<string, KeysFor>,
   onOpen: () => void,
 ): () => void {
   const pending = new Map<string, QueryKey>();
@@ -42,11 +42,11 @@ function openChangeStream(
       downTimer = undefined;
       onOpen();
     };
-    for (const [event, keyFor] of Object.entries(listeners)) {
+    for (const [event, keysFor] of Object.entries(listeners)) {
       es.addEventListener(event, (message: MessageEvent<string>) => {
-        const key = keyFor(message.data);
-        if (key === null) return;
-        pending.set(JSON.stringify(key), key);
+        const keys = keysFor(message.data);
+        if (keys.length === 0) return;
+        for (const key of keys) pending.set(JSON.stringify(key), key);
         flushTimer ??= setTimeout(flush, FLUSH_MS);
       });
     }
@@ -70,12 +70,13 @@ function openChangeStream(
   };
 }
 
-function sessionListKey(machineId: string, data: string): QueryKey | null {
+// The project list goes stale too: it carries each folder's run activity.
+function sessionChangeKeys(machineId: string, data: string): QueryKey[] {
   try {
     const parsed = SessionsChangedData.safeParse(JSON.parse(data));
-    return parsed.success ? qk.sessions(machineId, parsed.data.projectId) : null;
+    return parsed.success ? [qk.sessions(machineId, parsed.data.projectId), qk.projects(machineId)] : [];
   } catch {
-    return null;
+    return [];
   }
 }
 
@@ -84,14 +85,14 @@ export function useMachineListEvents(): void {
   const qc = useQueryClient();
   useEffect(
     () =>
-      openChangeStream(qc, ROUTES.events, { [MACHINES_CHANGED]: () => qk.machines }, () => {
+      openChangeStream(qc, ROUTES.events, { [MACHINES_CHANGED]: () => [qk.machines] }, () => {
         void qc.invalidateQueries({ queryKey: qk.machines });
       }),
     [qc],
   );
 }
 
-/** Keeps a machine's `qk.sessions` lists current from its event stream; null while the machine is offline opens nothing. */
+/** Keeps a machine's `qk.sessions` lists and `qk.projects` current from its event stream; null while the machine is offline opens nothing. */
 export function useSessionListEvents(machineId: string | null): void {
   const qc = useQueryClient();
   useEffect(() => {
@@ -99,9 +100,10 @@ export function useSessionListEvents(machineId: string | null): void {
     return openChangeStream(
       qc,
       machinePath(machineId, ROUTES.machine.machineEvents),
-      { [SESSIONS_CHANGED]: (data) => sessionListKey(machineId, data) },
+      { [SESSIONS_CHANGED]: (data) => sessionChangeKeys(machineId, data) },
       () => {
         void qc.invalidateQueries({ predicate: isSessionListKey(machineId) });
+        void qc.invalidateQueries({ queryKey: qk.projects(machineId) });
       },
     );
   }, [qc, machineId]);

@@ -47,9 +47,11 @@ function projectNotFound(c: Context): Response {
 
 export function projectRoutes(deps: AppDeps): Hono {
   const app = new Hono();
-  const { db } = deps;
+  const { db, manager } = deps;
 
-  app.get('/projects', (c) => c.json(listProjects(db)));
+  app.get('/projects', (c) =>
+    c.json(listProjects(db).map((project) => ({ ...project, activity: manager.activityIn(project.path) }))),
+  );
 
   app.post('/projects', async (c) => {
     const body = OpenProjectRequest.safeParse(await c.req.json().catch(() => undefined));
