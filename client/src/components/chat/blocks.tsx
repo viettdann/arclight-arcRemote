@@ -531,7 +531,7 @@ function editLines(name: string, input: unknown, result: ToolResult): EditLine[]
 
 const DIFF_ROW_CLASS: Record<DiffLine['kind'], string> = {
   same: '',
-  added: 'bg-emerald-500/15',
+  added: 'bg-success/15',
   removed: 'bg-destructive/10',
 };
 

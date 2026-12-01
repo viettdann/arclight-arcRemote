@@ -1,7 +1,7 @@
 export function DiffStats({ added, removed }: { added: number; removed: number }) {
   return (
     <span className="shrink-0 font-mono text-xs tabular-nums">
-      {added > 0 ? <span className="text-emerald-600 dark:text-emerald-400">+{added}</span> : null}
+      {added > 0 ? <span className="text-success">+{added}</span> : null}
       {added > 0 && removed > 0 ? ' ' : null}
       {removed > 0 ? <span className="text-destructive">−{removed}</span> : null}
     </span>

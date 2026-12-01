@@ -18,7 +18,7 @@
 
 ## Decisions
 - Accent: none. The UI is neutral; `primary` (near-black, near-white in dark) marks the one primary action of a view and the current onboarding step.
-- Status: `success` is for a machine being online, `destructive` for errors and deletion. The composer's context ring is the one gauge: `success`, then `warning`, then `destructive` as the session nears compaction. Nothing else is colored.
+- Status: `success` is for a machine being online and for added lines and files in a diff, `destructive` for errors, deletion and removed lines and files. The composer's context ring is the one gauge: `success`, then `warning`, then `destructive` as the session nears compaction. Nothing else is colored.
 - Type: Geist Variable at 14px base, weights 400, 500 and 600. Monospace only for keys, ids, paths, commands and output.
 - Radius: `--radius` 10px scale; frame panels `rounded-xl`, rows and other panels `rounded-lg`, chips and inline controls `rounded-md`.
 - Depth: hairlines and surface value (`border`, `muted`). The sidebar shares the page surface and a hairline separates it; grey fills mark hover and selection, never a region's background. Outline buttons and inputs carry `shadow-xs`; larger shadows only on floating layers (menus, dialogs, toasts).
@@ -32,11 +32,17 @@
 - **One primary per view.** Rows use outline and ghost buttons; only the view's main action is filled.
 
 ## Behavior conventions
-- Destructive actions: confirm in an `AlertDialog` that says what is lost and what stays.
+- Destructive actions: confirm in an `AlertDialog` that says what is lost and what stays. It opens with focus on Cancel: keep `AlertDialogCancel` before `AlertDialogAction` and no other control above them.
+- Never use `window.confirm`, `alert` or `prompt`; ask in an `AlertDialog` or `Dialog`.
 - Toasts: bottom right, for failures and for results the page does not show by itself.
-- Forms: one field with its submit button beside it; the button is disabled while the field is empty.
+- Forms: one field with its submit button beside it; the button is disabled while the field is empty. Validate on submit, then on change for fields already flagged.
+- Live data comes from stream events; poll only data that no event announces.
 - Inline edit: Enter and blur commit, Escape cancels.
 - Controls are 40px tall on touch and 32px from `md` up (`h-10 md:h-8`).
+
+## Layout
+- A grid or flex cell holding ids, paths or URLs gets `min-w-0` and `wrap-anywhere`. Wrap instead of `truncate` when the end of the text tells items apart (paths).
+- A fixed side column beside the main one is sized with `minmax(<floor>,…)`, `clamp()` or `fit-content()`, never a bare `minmax(0,<max>)` next to `1fr`, which grows to its max and starves the main column.
 
 ## Components
 - Library: shadcn on Base UI in `client/src/components/ui`. Compose these before writing a new one; a value to copy uses `CopyField` or `CopyButton` from `components/copy-field.tsx`; a framed list uses `Frame`, `FrameHeader` and `FramePanel` from `components/ui/frame.tsx`.

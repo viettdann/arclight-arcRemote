@@ -29,7 +29,7 @@ type MobileView = 'commits' | 'files' | 'diff';
 const FILE_FILTER_MIN_FILES = 9;
 const BODY_CLAMP_LINES = 3;
 const STATUS_TONE: Record<string, string> = {
-  A: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400',
+  A: 'bg-success/15 text-success',
   D: 'bg-destructive/10 text-destructive',
 };
 
