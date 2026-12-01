@@ -320,3 +320,25 @@ test('publish sets the upstream, and a pull merges without running a repository 
   // The remote-only branch is offered once, under the name a checkout would create.
   expect((await gitBranches(dir)).map((b) => `${b.name}:${b.remote}`)).toEqual(['main:false', 'feature:true']);
 });
+
+test('a push carries annotated tags on the pushed commits, even with push.followTags off, and leaves other tags behind', async () => {
+  const root = tempDir();
+  const bare = join(root, 'origin.git');
+  mkdirSync(bare);
+  git(bare, 'init', '-q', '--bare', '-b', 'main');
+  git(bare, 'config', 'http.receivepack', 'true');
+  const dir = repo();
+  git(dir, 'remote', 'add', 'origin', serveGit(root)(bare));
+  git(dir, 'config', 'push.followTags', 'false');
+  git(dir, 'config', 'tag.gpgSign', 'false');
+  git(dir, 'tag', '-a', 'release', '-m', 'release');
+  git(dir, 'tag', 'scratch');
+  git(dir, 'switch', '-q', '-c', 'side');
+  git(dir, 'commit', '-q', '--allow-empty', '-m', 'side');
+  git(dir, 'tag', '-a', 'side-release', '-m', 'side');
+  git(dir, 'switch', '-q', 'main');
+
+  await gitPush(dir, 'set-upstream');
+
+  expect(git(bare, 'tag', '--list').trim().split('\n')).toEqual(['release']);
+});

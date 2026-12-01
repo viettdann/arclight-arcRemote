@@ -706,12 +706,13 @@ export async function gitPull(cwd: string, rebase: boolean): Promise<GitRemoteRe
 }
 
 // `HEAD` (not a branch name) sets tracking; `--force-if-includes` pairs with `--force-with-lease` so a background fetch can't refresh the lease and clobber unseen work.
+// `--follow-tags`, not `--tags`: a tag deleted on the remote would come back, since `gitFetch` never prunes local tags.
 const PUSH_ARGS: Record<GitPushMode, string[]> = {
-  normal: ['push'],
-  'set-upstream': ['push', '-u', 'origin', 'HEAD'],
-  'force-with-lease': ['push', '--force-with-lease', '--force-if-includes'],
-  'force-with-lease-no-includes': ['push', '--force-with-lease'],
-  force: ['push', '--force'],
+  normal: ['push', '--follow-tags'],
+  'set-upstream': ['push', '--follow-tags', '-u', 'origin', 'HEAD'],
+  'force-with-lease': ['push', '--follow-tags', '--force-with-lease', '--force-if-includes'],
+  'force-with-lease-no-includes': ['push', '--follow-tags', '--force-with-lease'],
+  force: ['push', '--follow-tags', '--force'],
 };
 
 export async function gitPush(cwd: string, mode: GitPushMode): Promise<GitRemoteResponse> {

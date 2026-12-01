@@ -19,6 +19,7 @@
 - A turn that was cut off because its process was stopped, by arcremote restarting or the session being closed, ends with an error result in the session log, and the session shows that error again when it is reopened after a restart.
 - An interrupt that Claude Code does not honor within 5 seconds closes the session and answers `interrupt_timeout`, instead of leaving the request hanging.
 - The database uses `busy_timeout = 5000` and `synchronous = NORMAL`.
+- `POST /projects/:pid/git/push` also pushes the annotated tags that point at the pushed commits, whatever the repository's `push.followTags`. Lightweight tags and tags on commits outside the pushed branch stay local.
 
 ## 1.4.0
 
