@@ -122,6 +122,21 @@ test('a commit holds only the selected files, even when another file is already 
   expect(git(dir, 'diff', '--cached', '--name-only').trim()).toBe('b.txt');
 });
 
+test('a commit without paths takes the index as staged, leaving later edits and untracked files out', async () => {
+  const dir = repo();
+  writeFileSync(join(dir, 'a.txt'), 'a staged\n');
+  git(dir, 'add', 'a.txt');
+  writeFileSync(join(dir, 'a.txt'), 'a staged\na edited after\n');
+  writeFileSync(join(dir, 'b.txt'), 'b changed\n');
+  writeFileSync(join(dir, 'new.txt'), 'new\n');
+
+  const { hash } = await gitCommit(dir, 'staged only', undefined);
+
+  expect(git(dir, 'show', `${hash}:a.txt`)).toBe('a staged\n');
+  expect(git(dir, 'show', '--name-only', '--format=', hash).trim()).toBe('a.txt');
+  expect(git(dir, 'status', '--porcelain').trimEnd().split('\n')).toEqual([' M a.txt', ' M b.txt', '?? new.txt']);
+});
+
 test('committing the new path of a staged rename also commits the removal of the old path', async () => {
   const dir = repo();
   git(dir, 'mv', 'a.txt', 'renamed.txt');

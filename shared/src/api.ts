@@ -339,14 +339,14 @@ export const GitBranch = z.object({ name: z.string(), current: z.boolean(), remo
 export type GitBranch = z.infer<typeof GitBranch>;
 export const GitBranchesResponse = z.array(GitBranch);
 
-/** `paths` may be empty only when amending, which then rewrites the message alone. */
+/** Without `paths` the commit takes the index as staged; `paths` may be empty only when amending, which then rewrites the message alone. */
 export const GitCommitRequest = z
   .object({
     message: z.string().trim().min(1),
-    paths: z.array(z.string().min(1)),
+    paths: z.array(z.string().min(1)).optional(),
     amend: z.boolean().optional(),
   })
-  .refine((body) => body.amend === true || body.paths.length > 0);
+  .refine((body) => body.amend === true || body.paths === undefined || body.paths.length > 0);
 export type GitCommitRequest = z.infer<typeof GitCommitRequest>;
 export const GitCommitResponse = z.object({ hash: z.string() });
 export type GitCommitResponse = z.infer<typeof GitCommitResponse>;
@@ -413,3 +413,5 @@ export type GitInitResponse = z.infer<typeof GitInitResponse>;
 
 /** The arcremote version that added staging, branch switching, remotes, amend, commit detail and init. */
 export const GIT_ACTIONS_SINCE = '1.2.0';
+/** The arcremote version that commits the index as staged when a commit names no paths. */
+export const GIT_COMMIT_STAGED_SINCE = '1.4.0';

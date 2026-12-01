@@ -603,22 +603,22 @@ async function withRenameSources(root: string, paths: string[]): Promise<string[
   return [...chosen];
 }
 
-/** Stages `paths` and commits them alone, or rewrites the last commit with them added; a failure throws `git_failed` with the line of git's output that names the reason. */
+/** Commits the index as it is when `paths` is undefined; otherwise stages `paths` and commits them alone. With `amend` it rewrites the last commit instead. A failure throws `git_failed` with the line of git's output that names the reason. */
 export async function gitCommit(
   cwd: string,
   message: string,
-  paths: string[],
+  paths: string[] | undefined,
   amend = false,
 ): Promise<{ hash: string }> {
   const repo = await openRepo(cwd);
-  if (paths.length > 0) {
+  if (paths !== undefined && paths.length > 0) {
     await gitOut([...repo.guard, LITERAL, 'add', '--', ...paths], { cwd: repo.root, timeoutMs: COMMIT_TIMEOUT_MS });
   }
   // git refuses a commit of chosen paths while a merge is open, so the commit that concludes one takes the whole index.
   const merging =
     (await runGit(['rev-parse', '--verify', '--quiet', 'MERGE_HEAD'], { cwd: repo.root, timeoutMs: READ_TIMEOUT_MS }))
       .exitCode === 0;
-  const chosen = paths.length > 0 && !merging ? await withRenameSources(repo.root, paths) : [];
+  const chosen = paths !== undefined && paths.length > 0 && !merging ? await withRenameSources(repo.root, paths) : [];
   // `--only` limits the commit to the chosen files even when others are already staged; signing is off because `gpg.program` is repository-controlled.
   await gitOut(
     [
@@ -629,7 +629,7 @@ export async function gitCommit(
       ...(amend ? ['--amend'] : []),
       '-m',
       message,
-      ...(merging ? [] : ['--only', '--', ...chosen]),
+      ...(merging || paths === undefined ? [] : ['--only', '--', ...chosen]),
     ],
     { cwd: repo.root, timeoutMs: COMMIT_TIMEOUT_MS },
   );

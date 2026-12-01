@@ -238,11 +238,11 @@ export const gitDiff = (m: string, pid: string, path: string, staged: boolean) =
 export const gitLog = (m: string, pid: string, limit?: number) =>
   api<GitLogEntry[]>(withQuery(machinePath(m, M.gitLog(pid)), { limit: limit?.toString() }));
 export const gitBranches = (m: string, pid: string) => api<GitBranch[]>(machinePath(m, M.gitBranches(pid)));
-export const gitCommit = (m: string, pid: string, message: string, paths: string[], amend: boolean) =>
-  // arcremote before 1.2.0 ignores `amend`; the panel offers it only from that version on.
+// Commits the staged index; arcremote before 1.4.0 refuses a commit without paths, so the panel offers it only from that version on.
+export const gitCommit = (m: string, pid: string, message: string, amend: boolean) =>
   api<GitCommitResponse>(machinePath(m, M.gitCommit(pid)), {
     method: 'POST',
-    body: { message, paths, amend: amend || undefined },
+    body: { message, amend: amend || undefined },
   });
 export const gitCommitDetail = (m: string, pid: string, hash: string) =>
   api<GitCommitDetailResponse>(withQuery(machinePath(m, M.gitCommitDetail(pid)), { hash }));

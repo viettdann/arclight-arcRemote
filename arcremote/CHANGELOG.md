@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.0
+
+### Changed
+
+- `POST /projects/:pid/git/commit` without `paths` commits the index as staged, like `git commit`: changes made to a file after it was staged and untracked files stay out of the commit. A request with `paths` still stages and commits those files alone.
+
 ## 1.3.0
 
 ### Added

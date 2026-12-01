@@ -1,4 +1,9 @@
-import { GIT_ACTIONS_SINCE, type GitPushMode, type GitStatusResponse } from '@arcremote/shared/api';
+import {
+  GIT_ACTIONS_SINCE,
+  GIT_COMMIT_STAGED_SINCE,
+  type GitPushMode,
+  type GitStatusResponse,
+} from '@arcremote/shared/api';
 import { isVersionAtLeast } from '@arcremote/shared/release';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -45,7 +50,6 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
 import { CommitDetailDialog, formatCommitDate } from '@/components/commit-detail-dialog';
 import { GitPatch } from '@/components/git-patch';
 import {
@@ -148,6 +152,7 @@ function GitPanel({
   const machines = useQuery({ queryKey: qk.machines, queryFn: listMachines });
   const version = machines.data?.find((machine) => machine.id === machineId)?.version;
   const canAct = version != null && isVersionAtLeast(version, GIT_ACTIONS_SINCE);
+  const canCommit = version != null && isVersionAtLeast(version, GIT_COMMIT_STAGED_SINCE);
 
   const refresh = useCallback(
     () => queryClient.invalidateQueries({ queryKey: qk.git(machineId, projectId) }),
@@ -304,6 +309,7 @@ function GitPanel({
                 projectId={projectId}
                 files={status.data.files}
                 canAct={canAct}
+                canCommit={canCommit}
                 busy={busy}
                 act={act}
               />
@@ -622,6 +628,7 @@ function Changes({
   projectId,
   files,
   canAct,
+  canCommit,
   busy,
   act,
 }: {
@@ -629,29 +636,26 @@ function Changes({
   projectId: string;
   files: GitFile[];
   canAct: boolean;
+  canCommit: boolean;
   busy: boolean;
   act: Act;
 }) {
   const queryClient = useQueryClient();
   const [expanded, setExpanded] = useState<string | null>(null);
-  const [checked, setChecked] = useState<string[]>([]);
   const [amend, setAmend] = useState(false);
   const messageKey = `arcremote.commit.${machineId}.${projectId}`;
   const [message, setMessage] = useStoredState(messageKey, '');
   // The box's text from before amending was switched on, put back when it is switched off; null while off.
   const draftBeforeAmend = useRef<string | null>(null);
 
-  // A path that left the status (committed or reverted elsewhere) must not ride along in the next commit.
-  const selected = checked.filter((path) => files.some((file) => file.path === path));
-  const allSelected = files.length > 0 && selected.length === files.length;
+  const stagedCount = files.filter(isStaged).length;
 
   const commit = useMutation({
-    mutationFn: () => gitCommit(machineId, projectId, message.trim(), selected, amend),
+    mutationFn: () => gitCommit(machineId, projectId, message.trim(), amend),
     onSuccess: (result) => {
       // The sheet may have closed meanwhile, and an unmounted component no longer clears its stored copy.
       clearStoredState(messageKey);
       setMessage('');
-      setChecked([]);
       setExpanded(null);
       setAmend(false);
       draftBeforeAmend.current = null;
@@ -688,12 +692,9 @@ function Changes({
     }
   };
 
-  // Amending needs no file: it then rewrites the message alone.
-  const ready = message.trim() !== '' && (amend || selected.length > 0);
+  // Amending needs no staged file: it then rewrites the message alone.
+  const ready = message.trim() !== '' && (amend || stagedCount > 0);
   const locked = busy || commit.isPending;
-
-  const toggle = (path: string, on: boolean) =>
-    setChecked((current) => (on ? [...current.filter((p) => p !== path), path] : current.filter((p) => p !== path)));
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
@@ -705,12 +706,7 @@ function Changes({
             const isOpen = expanded === file.path;
             return (
               <li key={file.path} className="min-w-0">
-                <div className="flex min-h-10 min-w-0 items-center gap-1 pl-3">
-                  <Checkbox
-                    checked={selected.includes(file.path)}
-                    onCheckedChange={(on) => toggle(file.path, on)}
-                    aria-label={`Include ${file.path} in the commit`}
-                  />
+                <div className="flex min-h-10 min-w-0 items-center gap-1 pl-1">
                   <button
                     type="button"
                     className="flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -755,7 +751,7 @@ function Changes({
         </ul>
       )}
 
-      {files.length > 0 || canAct ? (
+      {canCommit ? (
         <form
           className="flex min-w-0 flex-col gap-2"
           onSubmit={(event) => {
@@ -763,47 +759,36 @@ function Changes({
             if (ready && !locked) commit.mutate();
           }}
         >
-          {files.length > 0 ? (
-            <label className="flex min-h-10 items-center gap-3 pl-3 text-sm">
-              <Checkbox
-                checked={allSelected}
-                onCheckedChange={(on) => setChecked(on ? files.map((file) => file.path) : [])}
+          <div className="flex flex-wrap items-center gap-x-4 pl-3">
+            <label className="flex min-h-10 cursor-pointer items-center gap-2 text-sm">
+              <input
+                type="radio"
+                name={`commit-mode-${projectId}`}
+                checked={!amend}
+                disabled={locked}
+                onChange={() => switchAmend(false)}
+                className="accent-primary"
               />
-              Select all files
+              New commit
             </label>
-          ) : null}
-          {canAct ? (
-            <div className="flex flex-wrap items-center gap-x-4 pl-3">
-              <label className="flex min-h-10 cursor-pointer items-center gap-2 text-sm">
-                <input
-                  type="radio"
-                  name={`commit-mode-${projectId}`}
-                  checked={!amend}
-                  disabled={locked}
-                  onChange={() => switchAmend(false)}
-                  className="accent-primary"
-                />
-                New commit
-              </label>
-              <label
-                className={cn(
-                  'flex min-h-10 cursor-pointer items-center gap-2 text-sm',
-                  !hasHeadCommit && 'pointer-events-none opacity-50',
-                )}
-                title={hasHeadCommit ? undefined : 'No commit to amend'}
-              >
-                <input
-                  type="radio"
-                  name={`commit-mode-${projectId}`}
-                  checked={amend}
-                  disabled={locked || !hasHeadCommit}
-                  onChange={() => switchAmend(true)}
-                  className="accent-primary"
-                />
-                Amend last commit
-              </label>
-            </div>
-          ) : null}
+            <label
+              className={cn(
+                'flex min-h-10 cursor-pointer items-center gap-2 text-sm',
+                !hasHeadCommit && 'pointer-events-none opacity-50',
+              )}
+              title={hasHeadCommit ? undefined : 'No commit to amend'}
+            >
+              <input
+                type="radio"
+                name={`commit-mode-${projectId}`}
+                checked={amend}
+                disabled={locked || !hasHeadCommit}
+                onChange={() => switchAmend(true)}
+                className="accent-primary"
+              />
+              Amend last commit
+            </label>
+          </div>
           <Textarea
             value={message}
             onChange={(event) => setMessage(event.target.value)}
@@ -823,14 +808,18 @@ function Changes({
             {commit.isPending ? <LoaderCircleIcon className="animate-spin" /> : null}
             {commit.isPending
               ? 'Committing…'
-              : selected.length === 0
+              : stagedCount === 0
                 ? amend
                   ? 'Amend the message'
-                  : 'Select files to commit'
-                : `${amend ? 'Amend with' : 'Commit'} ${selected.length} ${selected.length === 1 ? 'file' : 'files'}`}
+                  : 'Stage files to commit'
+                : `${amend ? 'Amend with' : 'Commit'} ${stagedCount} staged ${stagedCount === 1 ? 'file' : 'files'}`}
           </Button>
         </form>
-      ) : null}
+      ) : (
+        <p className="rounded-lg border p-3 text-muted-foreground text-sm">
+          Update arcremote on this machine to {GIT_COMMIT_STAGED_SINCE} or later to commit here.
+        </p>
+      )}
     </div>
   );
 }
