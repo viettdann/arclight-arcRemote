@@ -1,0 +1,4 @@
+[install]
+exact = true
+# Seconds; skips package versions published less than 3 days ago.
+minimumReleaseAge = 259200

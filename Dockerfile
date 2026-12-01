@@ -9,7 +9,8 @@ ADD --keep-git-dir=true ${ARCREMOTE_REPO_URL}#${ARCREMOTE_REF} /
 
 FROM ${BUN_IMAGE} AS deps
 WORKDIR /app
-COPY --from=repo-source /package.json /bun.lock ./
+# The bracket glob lets a ref older than bunfig.toml build without it.
+COPY --from=repo-source /package.json /bun.lock /bunfig.tom[l] ./
 COPY --from=repo-source /shared/package.json shared/
 COPY --from=repo-source /arcremote/package.json arcremote/
 COPY --from=repo-source /server/package.json server/
@@ -53,7 +54,8 @@ RUN bun install --frozen-lockfile && bun run release:arcremote
 FROM ${BUN_IMAGE}-slim AS app
 WORKDIR /app
 ENV NODE_ENV=production
-COPY --from=repo-source /package.json /bun.lock ./
+# The bracket glob lets a ref older than bunfig.toml build without it.
+COPY --from=repo-source /package.json /bun.lock /bunfig.tom[l] ./
 COPY --from=repo-source /shared/package.json shared/
 COPY --from=repo-source /arcremote/package.json arcremote/
 COPY --from=repo-source /server/package.json server/
