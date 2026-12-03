@@ -1,5 +1,5 @@
 import type { LogEvent } from '@arcremote/shared/events';
-import { initialSessionState, reduceSession, type SessionState } from '@arcremote/shared/session-reducer';
+import { initialSessionState, reduceSessionBatch, type SessionState } from '@arcremote/shared/session-reducer';
 import { useEffect, useState } from 'react';
 import { eventsUrl } from '@/api';
 
@@ -36,6 +36,7 @@ export function useSessionStream(
   useEffect(() => {
     const url = eventsUrl(machineId, projectId, sessionId);
     let current = initialSessionState;
+    let queue: LogEvent[] = [];
     let frame: number | null = null;
     let source: EventSource | null = null;
     let reopen: ReturnType<typeof setTimeout> | null = null;
@@ -46,17 +47,16 @@ export function useSessionStream(
     setConnection('connecting');
     setLoaded(false);
 
-    // A replay delivers thousands of events in one burst: reduce each, render once per frame.
+    // A replay delivers thousands of events in one burst: queue them, reduce and render once per frame.
     const flush = () => {
       frame = null;
+      current = reduceSessionBatch(current, queue);
+      queue = [];
       setState(current);
       setLoaded(true);
     };
     const onMessage = (message: MessageEvent<string>) => {
-      const event = JSON.parse(message.data) as LogEvent;
-      // A resumed stream must never repeat an event; `reset` (seq 0) is the one frame that restarts the count.
-      if (event.type !== 'reset' && event.seq <= current.lastSeq) return;
-      current = reduceSession(current, event);
+      queue.push(JSON.parse(message.data) as LogEvent);
       frame ??= requestAnimationFrame(flush);
     };
     const retry = async () => {

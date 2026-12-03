@@ -123,6 +123,32 @@ export const initialSessionState: SessionState = {
 
 type Loose = Record<string, unknown>;
 
+// The owned arrays and records were copied by the running batch and are mutated in place only while it runs.
+let batchActive = false;
+let ownedItems: TranscriptItem[] | null = null;
+let ownedToolResults: Record<string, ToolResult> | null = null;
+let ownedUserIds: Set<string> | null = null;
+
+function appendItems(items: TranscriptItem[], added: TranscriptItem[]): TranscriptItem[] {
+  if (items === ownedItems) {
+    items.push(...added);
+    return items;
+  }
+  const copy = [...items, ...added];
+  if (batchActive) {
+    ownedItems = copy;
+    ownedUserIds = null;
+  }
+  return copy;
+}
+
+function writableToolResults(toolResults: Record<string, ToolResult>): Record<string, ToolResult> {
+  if (toolResults === ownedToolResults) return toolResults;
+  const copy = { ...toolResults };
+  if (batchActive) ownedToolResults = copy;
+  return copy;
+}
+
 function isObject(value: unknown): value is Loose {
   return typeof value === 'object' && value !== null;
 }
@@ -211,7 +237,7 @@ function reduceUser(state: SessionState, id: string, parent: string | null, mess
       } else if (block.type === 'tool_result') {
         const toolUseId = str(block.tool_use_id);
         if (toolUseId === undefined) continue;
-        if (toolResults === state.toolResults) toolResults = { ...toolResults };
+        if (toolResults === state.toolResults) toolResults = writableToolResults(toolResults);
         const result: ToolResult = { content: block.content ?? '', isError: block.is_error === true };
         // `tool_use_result` belongs to the message, so it is only read when the message answers a single call.
         const patch = toolResultCount === 1 ? patchOf(message.tool_use_result) : undefined;
@@ -229,13 +255,20 @@ function reduceUser(state: SessionState, id: string, parent: string | null, mess
   if (text === '' && images.length === 0) {
     return toolResults === state.toolResults ? state : { ...state, toolResults };
   }
-  // arcremote appends the user message it builds and the CLI can echo it: the uuid makes it one item.
-  for (let i = state.items.length - 1; i >= 0; i--) {
-    const item = state.items[i];
-    if (item?.kind === 'user' && item.id === id) return { ...state, toolResults };
-  }
   const item: TranscriptItem = { kind: 'user', id, parentToolUseId: parent, text, images };
-  return { ...state, toolResults, items: [...state.items, item] };
+  // arcremote appends the user message it builds and the CLI can echo it: the uuid makes it one item.
+  if (batchActive) {
+    const items = appendItems(state.items, []);
+    ownedUserIds ??= new Set(items.filter((i) => i.kind === 'user').map((i) => i.id));
+    if (ownedUserIds.has(id)) return { ...state, toolResults, items };
+    ownedUserIds.add(id);
+    return { ...state, toolResults, items: appendItems(items, [item]) };
+  }
+  for (let i = state.items.length - 1; i >= 0; i--) {
+    const prev = state.items[i];
+    if (prev?.kind === 'user' && prev.id === id) return { ...state, toolResults };
+  }
+  return { ...state, toolResults, items: appendItems(state.items, [item]) };
 }
 
 function advisorModelOf(usage: unknown): string | undefined {
@@ -252,7 +285,7 @@ function reduceAssistant(state: SessionState, id: string, parent: string | null,
   const messageId = str(inner.id) ?? id;
   const current = state.active[scope];
   const start = current?.messageId === messageId ? current.blocks : 0;
-  const items = [...state.items];
+  const added: TranscriptItem[] = [];
   let drafts = state.drafts;
   let toolResults = state.toolResults;
   // Every block of this API message up to the ones delivered here is final, so its draft goes even if a block was skipped.
@@ -267,11 +300,11 @@ function reduceAssistant(state: SessionState, id: string, parent: string | null,
     const itemId = `${id}:${offset}`;
     if (block.type === 'text') {
       const text = str(block.text) ?? '';
-      if (text !== '') items.push({ kind: 'text', id: itemId, parentToolUseId: parent, text });
+      if (text !== '') added.push({ kind: 'text', id: itemId, parentToolUseId: parent, text });
     } else if (block.type === 'thinking') {
-      items.push({ kind: 'thinking', id: itemId, parentToolUseId: parent, text: str(block.thinking) ?? '' });
+      added.push({ kind: 'thinking', id: itemId, parentToolUseId: parent, text: str(block.thinking) ?? '' });
     } else if (block.type === 'tool_use' || block.type === 'server_tool_use' || block.type === 'mcp_tool_use') {
-      items.push({
+      added.push({
         kind: 'tool',
         id: itemId,
         parentToolUseId: parent,
@@ -285,13 +318,13 @@ function reduceAssistant(state: SessionState, id: string, parent: string | null,
       if (toolUseId === undefined) return;
       const isError = isObject(block.content) && str(block.content.type)?.endsWith('_error') === true;
       // Its answer is encrypted for the model alone, so only the fact that it answered is kept.
-      if (toolResults === state.toolResults) toolResults = { ...toolResults };
+      if (toolResults === state.toolResults) toolResults = writableToolResults(toolResults);
       toolResults[toolUseId] = { content: isError ? block.content : '', isError };
     }
   });
   return {
     ...state,
-    items,
+    items: added.length === 0 ? state.items : appendItems(state.items, added),
     drafts,
     toolResults,
     advisorModel: advisorModelOf(inner.usage) ?? state.advisorModel,
@@ -357,7 +390,7 @@ function reduceResult(state: SessionState, id: string, message: Loose): SessionS
   if (lines.length === 0)
     lines.push(str(message.result) ?? `The turn ended with ${str(message.subtype) ?? 'an error'}.`);
   const item: TranscriptItem = { kind: 'error', id, parentToolUseId: null, text: lines.join('\n') };
-  return { ...cleared, items: [...cleared.items, item] };
+  return { ...cleared, items: appendItems(cleared.items, [item]) };
 }
 
 function usageOf(value: unknown): TaskRun['usage'] {
@@ -500,7 +533,7 @@ function reduceSystem(state: SessionState, id: string, message: Loose): SessionS
         trigger: str(meta.trigger) ?? null,
         preTokens: typeof meta.pre_tokens === 'number' ? meta.pre_tokens : null,
       };
-      return { ...state, items: [...state.items, item] };
+      return { ...state, items: appendItems(state.items, [item]) };
     }
     default:
       return state;
@@ -545,7 +578,7 @@ function reduceRateLimit(state: SessionState, id: string, message: Loose): Sessi
   // The event gives the reset in epoch seconds.
   const resetsAt = typeof info.resetsAt === 'number' ? info.resetsAt * 1000 : null;
   const item: TranscriptItem = { kind: 'rate_limit', id, parentToolUseId: null, window, resetsAt };
-  return { ...state, items: [...state.items, item] };
+  return { ...state, items: appendItems(state.items, [item]) };
 }
 
 function mcpFailureText(server: McpServerFailure): string {
@@ -589,7 +622,22 @@ export function reduceSession(state: SessionState, event: LogEvent): SessionStat
         parentToolUseId: null,
         text: mcpFailureText(server),
       }));
-      return { ...state, items: [...state.items, ...items], lastSeq: event.seq };
+      return { ...state, items: appendItems(state.items, items), lastSeq: event.seq };
     }
+  }
+}
+
+/** Folds `reduceSession` over `events`, appending in place to the arrays it copied itself so a long replay stays linear. */
+export function reduceSessionBatch(state: SessionState, events: readonly LogEvent[]): SessionState {
+  batchActive = true;
+  try {
+    let next = state;
+    for (const event of events) next = reduceSession(next, event);
+    return next;
+  } finally {
+    batchActive = false;
+    ownedItems = null;
+    ownedToolResults = null;
+    ownedUserIds = null;
   }
 }

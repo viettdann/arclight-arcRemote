@@ -1,6 +1,12 @@
 import { expect, test } from 'bun:test';
 import type { LogEvent, LogEventBody } from '../src/events';
-import { draftKey, initialSessionState, reduceSession, type SessionState } from '../src/session-reducer';
+import {
+  draftKey,
+  initialSessionState,
+  reduceSession,
+  reduceSessionBatch,
+  type SessionState,
+} from '../src/session-reducer';
 
 const SID = 'session-1';
 
@@ -114,6 +120,57 @@ test('a reset discards the state before it, so a full replay yields the single-p
   const expected = reduceAll(initialSessionState, events);
   const midStream = reduceAll(initialSessionState, events.slice(0, 12));
   expect(reduceAll(midStream, [{ seq: 0, type: 'reset' }, ...events])).toEqual(expected);
+});
+
+test('a batch yields the single-pass state, with the echoed user message once', () => {
+  const state = reduceSessionBatch(initialSessionState, events);
+  expect(state).toEqual(reduceAll(initialSessionState, events));
+  expect(state.items.filter((item) => item.kind === 'user').map((item) => item.id)).toEqual(['user-1']);
+});
+
+test('a batch replay resumed with an overlapping tail yields the single-pass state at any cut', () => {
+  const expected = reduceAll(initialSessionState, events);
+  for (let cut = 0; cut <= events.length; cut++) {
+    const beforeDisconnect = reduceSessionBatch(initialSessionState, events.slice(0, cut));
+    expect(reduceSessionBatch(beforeDisconnect, events.slice(Math.max(0, cut - 3)))).toEqual(expected);
+  }
+});
+
+test('a batch with a reset inside it yields the single-pass state', () => {
+  const expected = reduceAll(initialSessionState, events);
+  const midStream = reduceAll(initialSessionState, events.slice(0, 12));
+  expect(reduceSessionBatch(midStream, [{ seq: 0, type: 'reset' }, ...events])).toEqual(expected);
+});
+
+test('a batch leaves its input state and the initial state untouched', () => {
+  const midStream = reduceAll(initialSessionState, events);
+  const itemCount = midStream.items.length;
+  const toolResultKeys = Object.keys(midStream.toolResults);
+  const nextTurn: LogEvent[] = [
+    { seq: 100, ...sdk({ type: 'user', uuid: 'user-3', message: { role: 'user', content: 'and the dirs' } }) },
+    { seq: 101, ...assistant('asst-3', 'msg_c', { type: 'tool_use', id: 'toolu_2', name: 'Bash', input: {} }) },
+    {
+      seq: 102,
+      ...sdk({
+        type: 'user',
+        uuid: 'user-4',
+        message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_2', content: 'src' }] },
+      }),
+    },
+  ];
+  expect(reduceSessionBatch(midStream, nextTurn).items.length).toBe(itemCount + 2);
+  reduceSessionBatch(midStream, [{ seq: 0, type: 'reset' }, ...events, ...nextTurn]);
+  expect(midStream.items.length).toBe(itemCount);
+  expect(Object.keys(midStream.toolResults)).toEqual(toolResultKeys);
+  expect(initialSessionState.items).toEqual([]);
+  expect(Object.keys(initialSessionState.toolResults)).toEqual([]);
+});
+
+test('a batch of stream deltas keeps the items array', () => {
+  const midStream = reduceAll(initialSessionState, events.slice(0, 19));
+  const deltas = events.slice(19);
+  expect(deltas.length).toBeGreaterThan(0);
+  expect(reduceSessionBatch(midStream, deltas).items).toBe(midStream.items);
 });
 
 test('a result clears the drafts of an interrupted turn and reports a failed one', () => {
