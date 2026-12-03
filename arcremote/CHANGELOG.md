@@ -6,6 +6,10 @@
 
 - `GET /projects/:pid/mentions` also lists files in the project's top-level `docs`, `plans`, `notes` and `specs` folders when `.gitignore` hides them. `.ignore` and `.rgignore` still apply there, and `node_modules` inside them stays out.
 
+### Fixed
+
+- hono is updated to 4.13.23, so a request without a Host header is routed by its full path instead of with its first segment dropped. The update also brings hono's router and middleware security fixes.
+
 ## 1.5.0
 
 ### Added

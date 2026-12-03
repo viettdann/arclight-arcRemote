@@ -19,7 +19,7 @@
         "@anthropic-ai/claude-agent-sdk": "0.3.332",
         "@arcremote/shared": "workspace:*",
         "drizzle-orm": "0.45.4",
-        "hono": "^4.13.19",
+        "hono": "^4.13.23",
         "zod": "^4.6.7",
       },
     },
@@ -60,7 +60,7 @@
         "@arcremote/shared": "workspace:*",
         "@hono/bun": "1.0.1",
         "drizzle-orm": "0.45.4",
-        "hono": "^4.13.19",
+        "hono": "^4.13.23",
         "zod": "^4.6.7",
       },
       "devDependencies": {
@@ -731,7 +731,7 @@
 
     "hastscript": ["hastscript@9.0.3", "", { "dependencies": { "@types/hast": "^3.0.0", "comma-separated-tokens": "^2.0.0", "hast-util-parse-selector": "^4.0.0", "property-information": "^7.0.0", "space-separated-tokens": "^2.0.0" } }, "sha512-1ALZXSmCGmW3h8AMz4R4+QKSKFi7sNgXLVwmwB8FYVtl1CwQ3WDkSAEY/d5tp1g/vbQgq2s1WlHgfO3jbw1TsA=="],
 
-    "hono": ["hono@4.13.22", "", {}, "sha512-wncKd5/40Pj8grx0RZ2fgNIicFEmVFwIHT5UFLTnphR8I6AQWFf9c2JoM6ZJ9g8y4pMzg3sNlCVNe0m2Yclg0Q=="],
+    "hono": ["hono@4.13.23", "", {}, "sha512-OS90dj7dcsftEEWCOef8jRbnHE5lbrOq0hNRqjSyPsOnaGZvvfof1KS05hQNb4kUOCfDq1mG3PmHoX37DMnHQg=="],
 
     "html-url-attributes": ["html-url-attributes@3.0.1", "", {}, "sha512-ol6UPyBWqsrO6EJySPz2O7ZSr856WDrEzM5zMqp+FJJLGMW35cLYmmZnl0vztAZxRUoNZJFTCohfjuIJ8I4QBQ=="],
 
