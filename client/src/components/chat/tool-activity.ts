@@ -14,9 +14,12 @@ export const WORKFLOW_TOOL = 'Workflow';
 
 const SUBAGENT_TOOLS = new Set(['Agent', 'Task']);
 // `KillShell` and `BashOutput` are the older names; transcripts written before the rename still hold them.
-const TASK_STOP_TOOLS = ['TaskStop', 'KillShell'];
-const TASK_OUTPUT_TOOLS = ['TaskOutput', 'BashOutput'];
-const EDIT_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
+export const TASK_STOP_TOOLS = ['TaskStop', 'KillShell'];
+export const TASK_OUTPUT_TOOLS = ['TaskOutput', 'BashOutput'];
+export const DIFF_EDIT_TOOLS = ['Edit', 'Write', 'MultiEdit'];
+const EDIT_TOOLS = [...DIFF_EDIT_TOOLS, 'NotebookEdit'];
+export const SCHEDULE_TOOLS = ['ScheduleWakeup', 'CronCreate', 'CronDelete', 'CronList'];
+export const SEARCH_TOOLS = ['Grep', 'Glob'];
 
 export function isSubagentTool(name: string): boolean {
   return SUBAGENT_TOOLS.has(name);
@@ -57,13 +60,13 @@ const ACTIVITY_KINDS: ActivityKind[] = [
   },
   { tools: ['Bash'], label: (n, one) => (one ? 'ran a command' : `ran ${n} commands`) },
   { tools: ['Read'], subject: ['file_path'], label: (n, one) => (one ? 'read a file' : `read ${n} files`) },
-  { tools: ['Grep', 'Glob'], label: (n, one) => (one ? 'searched the code' : `searched the code ${n} times`) },
+  { tools: SEARCH_TOOLS, label: (n, one) => (one ? 'searched the code' : `searched the code ${n} times`) },
   {
     tools: ['WebSearch', 'WebFetch'],
     label: (n, one) => (one ? 'looked something up online' : `looked ${n} things up online`),
   },
   {
-    tools: ['ScheduleWakeup', 'CronCreate', 'CronDelete', 'CronList'],
+    tools: SCHEDULE_TOOLS,
     label: (n, one) => (one ? 'managed a schedule' : `managed schedules ${n} times`),
   },
   { tools: ['ToolSearch'], label: (n, one) => (one ? 'loaded tools' : `loaded tools ${n} times`) },
@@ -73,7 +76,7 @@ const ACTIVITY_KINDS: ActivityKind[] = [
   { tools: ['SendMessage'], label: (n, one) => (one ? 'messaged an agent' : `sent ${n} messages to agents`) },
 ];
 
-const PLURAL = new Intl.PluralRules('en');
+export const PLURAL = new Intl.PluralRules('en');
 const NAMED_FILES = 3;
 
 export function formatDuration(ms: number): string {

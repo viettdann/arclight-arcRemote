@@ -53,11 +53,17 @@ import { cn } from '@/lib/utils';
 import {
   type ActivityEntry,
   activitySummary,
+  DIFF_EDIT_TOOLS,
   isEditTool,
   isObject,
   mcpToolName,
+  PLURAL,
   questionAnswers,
+  SCHEDULE_TOOLS,
+  SEARCH_TOOLS,
   str,
+  TASK_OUTPUT_TOOLS,
+  TASK_STOP_TOOLS,
   type ToolTitle,
   toolTitle,
 } from './tool-activity';
@@ -71,8 +77,6 @@ const OUTPUT_LINE_LIMIT = 16;
 const COPY_HIT_AREA = "relative after:absolute after:-inset-2 after:content-['']";
 
 const TRIGGER_CLASS = 'min-h-6 pointer-coarse:min-h-10';
-
-const PLURAL = new Intl.PluralRules('en');
 
 // Model output is untrusted: an image the browser fetches by itself can carry session data away in its URL, so only inline images render and the rest become links the user chooses to open.
 export const MARKDOWN_COMPONENTS: Components = {
@@ -157,27 +161,22 @@ const TOOL_VERBS: Record<string, string> = {
   Skill: 'Skill',
 };
 
-const FILE_EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write']);
-
-const SCHEDULE_TOOLS = new Set(['ScheduleWakeup', 'CronCreate', 'CronDelete', 'CronList']);
-
 // Past this many lines a diff is cut for display, like a tool output.
 const DIFF_LINE_LIMIT = 500;
 
 function toolIcon(name: string): ReactNode {
   if (name === 'Read') return <FileTextIcon />;
-  if (FILE_EDIT_TOOLS.has(name)) return <FilePenLineIcon />;
-  if (name === 'Grep' || name === 'Glob') return <SearchIcon />;
+  if (isEditTool(name)) return <FilePenLineIcon />;
+  if (SEARCH_TOOLS.includes(name)) return <SearchIcon />;
   if (name === 'WebSearch') return <GlobeIcon />;
   if (name === 'WebFetch') return <LinkIcon />;
-  if (SCHEDULE_TOOLS.has(name)) return <AlarmClockIcon />;
+  if (SCHEDULE_TOOLS.includes(name)) return <AlarmClockIcon />;
   if (name === 'ToolSearch') return <BlocksIcon />;
-  if (name === 'NotebookEdit') return <FilePenLineIcon />;
   if (name === 'Monitor') return <RadarIcon />;
   if (name === 'SendMessage') return <SendIcon />;
   if (name === 'ListAgents') return <UsersIcon />;
-  if (name === 'TaskStop' || name === 'KillShell') return <CircleStopIcon />;
-  if (name === 'TaskOutput' || name === 'BashOutput') return <ScrollTextIcon />;
+  if (TASK_STOP_TOOLS.includes(name)) return <CircleStopIcon />;
+  if (TASK_OUTPUT_TOOLS.includes(name)) return <ScrollTextIcon />;
   if (mcpToolName(name)) return <PlugIcon />;
   return <WrenchIcon />;
 }
@@ -217,7 +216,7 @@ function useDisplayPath(): (path: string) => string {
 
 function inputSummary(name: string, input: unknown, displayPath: (path: string) => string): string {
   if (!isObject(input)) return '';
-  if (name === 'Grep' || name === 'Glob') {
+  if (SEARCH_TOOLS.includes(name)) {
     const pattern = str(input.pattern) ?? '';
     const path = str(input.path);
     const scope = path !== undefined ? displayPath(path) : name === 'Grep' ? str(input.glob) : undefined;
@@ -669,7 +668,8 @@ function FileEditBlock({ name, input, result, running }: ToolProps) {
 
 export const ToolBlock = memo(function ToolBlock({ name, input, result, running }: ToolProps) {
   const displayPath = useDisplayPath();
-  if (FILE_EDIT_TOOLS.has(name)) return <FileEditBlock name={name} input={input} result={result} running={running} />;
+  if (DIFF_EDIT_TOOLS.includes(name))
+    return <FileEditBlock name={name} input={input} result={result} running={running} />;
   const terminal = name === 'Bash';
   const titled = toolTitle(name, input);
   const verb = titled?.verb ?? TOOL_VERBS[name];
