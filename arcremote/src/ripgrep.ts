@@ -1,3 +1,5 @@
+import { stat } from 'node:fs/promises';
+import { join } from 'node:path';
 import { normalizeMentionQuery } from '@arcremote/shared/file-rank';
 
 // Past this the ranking is already choosing between thousands of candidates and the rest cannot win.
@@ -5,6 +7,12 @@ const SCAN_LIMIT = 4_000;
 
 // `--no-require-git` applies .gitignore even when the project is not a repo, which no static denylist can match.
 const LIST_ARGV = ['rg', '--files', '--hidden', '--no-require-git', '--glob=!.git/'];
+
+// Root folders that hold notes worth mentioning but are often gitignored; `.claude` stays out because it can hold whole worktrees.
+const WELL_KNOWN_DIRS = ['docs', 'plans', 'notes', 'specs'];
+
+// Only VCS ignores are dropped, so `.ignore`/`.rgignore` still apply; node_modules covers a docs site whose deps the root .gitignore hid.
+const WELL_KNOWN_LIST_ARGV = ['rg', '--files', '--hidden', '--no-ignore-vcs', '--glob=!.git/', '--glob=!node_modules/'];
 
 // Hidden folders are left out because $HOME's caches would swamp the walk, and the depth bounds a search rooted at `/`.
 const DIR_LIST_ARGV = ['rg', '--files', '--no-require-git', '--max-depth=8'];
@@ -107,15 +115,28 @@ export interface ListOptions {
   signal?: AbortSignal;
 }
 
-/** rg walks the tree and applies the ignore rules; the caller only ever ranks what comes back. */
+async function existingWellKnownDirs(root: string): Promise<string[]> {
+  const found = await Promise.all(
+    WELL_KNOWN_DIRS.map(async (dir) => ((await stat(join(root, dir)).catch(() => null))?.isDirectory() ? dir : null)),
+  );
+  return found.filter((dir) => dir !== null);
+}
+
+/** rg walks the tree and applies the ignore rules, plus a second walk of the well-known folders that ignores .gitignore; the caller only ever ranks what comes back. */
 export async function listProjectFiles(
   root: string,
   needle: string,
   options: ListOptions = {},
 ): Promise<{ files: string[]; truncated: boolean }> {
   const filterArgv = needle === '' ? null : ['rg', '--ignore-case', '--regexp', fuzzyPattern(needle)];
-  const { lines, truncated } = await runRipgrep(root, LIST_ARGV, filterArgv, options.signal);
-  return { files: lines, truncated };
+  const wellKnown = await existingWellKnownDirs(root);
+  const [main, extra] = await Promise.all([
+    runRipgrep(root, LIST_ARGV, filterArgv, options.signal),
+    wellKnown.length === 0
+      ? { lines: [], truncated: false }
+      : runRipgrep(root, [...WELL_KNOWN_LIST_ARGV, '--', ...wellKnown], filterArgv, options.signal),
+  ]);
+  return { files: [...new Set([...main.lines, ...extra.lines])], truncated: main.truncated || extra.truncated };
 }
 
 /** Root-relative folders under `root` whose path holds `query` as a subsequence, with every ancestor of a hit, for the ranking to choose from. */

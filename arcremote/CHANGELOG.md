@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.1
+
+### Changed
+
+- `GET /projects/:pid/mentions` also lists files in the project's top-level `docs`, `plans`, `notes` and `specs` folders when `.gitignore` hides them. `.ignore` and `.rgignore` still apply there, and `node_modules` inside them stays out.
+
 ## 1.5.0
 
 ### Added
