@@ -5,10 +5,12 @@
 ### Changed
 
 - `GET /projects/:pid/mentions` also lists files in the project's top-level `docs`, `plans`, `notes` and `specs` folders when `.gitignore` hides them. `.ignore` and `.rgignore` still apply there, and `node_modules` inside them stays out.
+- A session blocked by the updated Consumer Terms, or by resuming a conversation that no longer exists, shows what to do instead of a `failed to start` code.
 
 ### Fixed
 
 - hono is updated to 4.13.23, so a request without a Host header is routed by its full path instead of with its first segment dropped. The update also brings hono's router and middleware security fixes.
+- Subagent history now shows every tool call and result when a subagent ran tools in parallel (Claude Agent SDK 0.3.335).
 
 ## 1.5.0
 

@@ -24,7 +24,10 @@ export type StartupFailureReason =
   | 'config_file_invalid'
   | 'managed_settings_not_delivered'
   | 'initialize_fields_not_delivered'
-  | 'sideload_flags_disabled';
+  | 'sideload_flags_disabled'
+  | 'resume_target_not_found'
+  | 'consumer_terms_review_in_terminal'
+  | 'consumer_terms_accept_on_web';
 
 const MESSAGES: Record<StartupFailureReason, string> = {
   org_pin_api_key_conflict:
@@ -64,6 +67,11 @@ const MESSAGES: Record<StartupFailureReason, string> = {
   initialize_fields_not_delivered:
     'Claude Code could not read the session settings sent at launch. Restart the session; if it keeps happening, tell an admin.',
   sideload_flags_disabled: 'Claude Code refused a launch flag. Restart the session.',
+  resume_target_not_found: 'The conversation to resume could not be found. Start a new session instead.',
+  consumer_terms_review_in_terminal:
+    'The updated Consumer Terms need your answer before Claude Code can start. Run `claude` in a terminal on the machine and accept them, then start the session again.',
+  consumer_terms_accept_on_web:
+    'The updated Consumer Terms need your answer before Claude Code can start. Accept them at claude.ai, then start the session again.',
 };
 
 // A CLI newer than this mapping can name a reason it does not know, so any reason yields some text.
