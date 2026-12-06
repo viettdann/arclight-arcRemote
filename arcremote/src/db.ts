@@ -3,7 +3,7 @@ import type { ModelInfo, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { existsSync, mkdirSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { PermissionMode, Project } from '@arcremote/shared/api';
+import type { EffortLevel, PermissionMode, Project } from '@arcremote/shared/api';
 import { randomId, randomMachineId } from '@arcremote/shared/tunnel';
 import { and, asc, desc, eq, lt, sql } from 'drizzle-orm';
 import { type BunSQLiteDatabase, drizzle } from 'drizzle-orm/bun-sqlite';
@@ -11,11 +11,12 @@ import V1 from '../migrations/0000_init.sql' with { type: 'text' };
 import V2 from '../migrations/0001_create_claude_usage_samples.sql' with { type: 'text' };
 import V3 from '../migrations/0002_create_task_events.sql' with { type: 'text' };
 import V4 from '../migrations/0003_add_web_sessions_turn_open.sql' with { type: 'text' };
+import V5 from '../migrations/0004_add_web_sessions_effort.sql' with { type: 'text' };
 import * as schema from './schema';
 import { claudeUsageSamples, meta, projects, taskEvents, thinkingSummaries, webSessions } from './schema';
 
 /** Ordered output of `drizzle-kit generate`; `PRAGMA user_version` counts how many have run. Append only. */
-export const MIGRATIONS: readonly string[] = [V1, V2, V3, V4];
+export const MIGRATIONS: readonly string[] = [V1, V2, V3, V4, V5];
 
 export type ArcremoteDb = BunSQLiteDatabase<typeof schema> & { $client: Database };
 
@@ -157,6 +158,7 @@ export interface WebSession {
   sessionId: string;
   permissionMode: PermissionMode;
   model: string | null;
+  effort: EffortLevel | null;
   /** The transcript's `lastModified` when this app last wrote it; null until the first `Query` exits. */
   lastWriteMs: number | null;
   createdAt: number;
@@ -175,7 +177,13 @@ export function listWebSessionIds(db: ArcremoteDb): Set<string> {
 
 export function insertWebSession(
   db: ArcremoteDb,
-  session: { sessionId: string; permissionMode: PermissionMode; model?: string | null; lastWriteMs?: number | null },
+  session: {
+    sessionId: string;
+    permissionMode: PermissionMode;
+    model?: string | null;
+    effort?: EffortLevel | null;
+    lastWriteMs?: number | null;
+  },
   now = Date.now(),
 ): void {
   db.insert(webSessions)
@@ -183,6 +191,7 @@ export function insertWebSession(
       sessionId: session.sessionId,
       permissionMode: session.permissionMode,
       model: session.model ?? null,
+      effort: session.effort ?? null,
       lastWriteMs: session.lastWriteMs ?? null,
       createdAt: now,
     })
@@ -195,6 +204,10 @@ export function setWebSessionPermissionMode(db: ArcremoteDb, sessionId: string, 
 
 export function setWebSessionModel(db: ArcremoteDb, sessionId: string, model: string | null): void {
   db.update(webSessions).set({ model }).where(eq(webSessions.sessionId, sessionId)).run();
+}
+
+export function setWebSessionEffort(db: ArcremoteDb, sessionId: string, effort: EffortLevel): void {
+  db.update(webSessions).set({ effort }).where(eq(webSessions.sessionId, sessionId)).run();
 }
 
 export function setWebSessionLastWrite(db: ArcremoteDb, sessionId: string, lastWriteMs: number): void {

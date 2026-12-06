@@ -29,6 +29,13 @@
       "when": 1796096240564,
       "tag": "0003_add_web_sessions_turn_open",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1796566762409,
+      "tag": "0004_add_web_sessions_effort",
+      "breakpoints": true
     }
   ]
 }

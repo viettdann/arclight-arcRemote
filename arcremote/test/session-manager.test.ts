@@ -17,6 +17,7 @@ import {
   openDb,
   putKnownTerminalCommands,
   recordClaudeUsageSample,
+  setWebSessionEffort,
 } from '../src/db';
 import type { QueryFn } from '../src/session/live-session';
 import { claudeUsageResponse, claudeUsageSample, SessionManager } from '../src/session/session-manager';
@@ -221,6 +222,26 @@ test('a created session whose process exits without a transcript is created agai
   expect(processes.length).toBe(2);
   expect(processes[1]?.options.sessionId).toBe(SID);
   expect(processes[1]?.options.resume).toBeUndefined();
+  await manager.closeAll();
+});
+
+test('an effort changed while the session is stopped is what the next process and its log report', async () => {
+  const { db, manager, processes } = setup();
+  const first = await manager.ensureLive(DIR, SID, { create: { permissionMode: 'default', effort: 'xhigh' } });
+  expect(processes[0]?.options.effort).toBe('xhigh');
+  processes[0]?.exit();
+  await first.closed;
+
+  setWebSessionEffort(db, SID, 'low');
+  const second = await manager.ensureLive(DIR, SID);
+  const efforts = (await manager.open(DIR, SID))
+    .since(0)
+    .flatMap((event) => (event.type === 'sdk' && 'effort' in event.message ? [event.message.effort] : []));
+
+  expect(processes[1]?.options.effort).toBe('low');
+  expect(efforts.at(-1)).toBe('low');
+  processes[1]?.exit();
+  await second.closed;
   await manager.closeAll();
 });
 

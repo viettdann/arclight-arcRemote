@@ -19,6 +19,7 @@ import {
   SESSIONS_CHANGED,
   type SessionsChangedData,
   type SessionSummary,
+  SetEffortRequest,
   SetModelRequest,
   SetPermissionModeRequest,
 } from '@arcremote/shared/api';
@@ -38,6 +39,7 @@ import {
   listProjects,
   listWebSessionIds,
   setWebSessionLastWrite,
+  setWebSessionEffort,
   setWebSessionModel,
   setWebSessionPermissionMode,
 } from '../db';
@@ -149,9 +151,9 @@ export function sessionRoutes(deps: AppDeps): Hono {
     throw error;
   });
 
-  const storedSettings = (sid: string): Pick<SessionSummary, 'permissionMode' | 'model'> => {
+  const storedSettings = (sid: string): Pick<SessionSummary, 'permissionMode' | 'model' | 'effort'> => {
     const row = getWebSession(db, sid);
-    return row ? { permissionMode: row.permissionMode, model: row.model } : {};
+    return row ? { permissionMode: row.permissionMode, model: row.model, effort: row.effort } : {};
   };
 
   app.get('/events', (c) =>
@@ -206,13 +208,18 @@ export function sessionRoutes(deps: AppDeps): Hono {
       text: formText(form, 'text'),
       permissionMode: formText(form, 'permissionMode'),
       model: formText(form, 'model') || undefined,
+      effort: formText(form, 'effort') || undefined,
     });
-    if (!fields.success) throw invalid('A new session needs a message and a valid permission mode.');
+    if (!fields.success) throw invalid('A new session needs a message, a valid permission mode and a valid effort.');
     const images = await readImages(form);
     if (fields.data.text.trim() === '' && images.length === 0) throw invalid('The message is empty.');
     const sessionId = crypto.randomUUID();
     const live = await manager.ensureLive(project.path, sessionId, {
-      create: { permissionMode: fields.data.permissionMode, model: fields.data.model ?? null },
+      create: {
+        permissionMode: fields.data.permissionMode,
+        model: fields.data.model ?? null,
+        effort: fields.data.effort ?? null,
+      },
     });
     live.send(fields.data.text, images);
     return c.json({ sessionId }, 201);
@@ -229,6 +236,7 @@ export function sessionRoutes(deps: AppDeps): Hono {
       sessionId: fork.sessionId,
       permissionMode: source?.permissionMode ?? 'bypassPermissions',
       model: source?.model ?? null,
+      effort: source?.effort ?? null,
       lastWriteMs: info?.lastModified ?? null,
     });
     copyThinkingSummaries(db, sid, fork.sessionId);
@@ -318,6 +326,19 @@ export function sessionRoutes(deps: AppDeps): Hono {
     setWebSessionModel(db, sid, body.data.model);
     manager.notifySessionsChanged(project.path);
     return c.json({ model: body.data.model });
+  });
+
+  app.post('/projects/:pid/sessions/:sid/effort', async (c) => {
+    const project = projectOf(c);
+    const sid = c.req.param('sid');
+    const body = SetEffortRequest.safeParse(await c.req.json().catch(() => undefined));
+    if (!body.success) throw invalid('A valid effort level is required.');
+    const live = manager.live(sid);
+    if (live) return c.json({ effort: await live.setEffort(body.data.effort) });
+    await stoppedWebSession(project, sid);
+    setWebSessionEffort(db, sid, body.data.effort);
+    manager.notifySessionsChanged(project.path);
+    return c.json({ effort: body.data.effort });
   });
 
   app.post('/projects/:pid/sessions/:sid/interrupt', async (c) => {

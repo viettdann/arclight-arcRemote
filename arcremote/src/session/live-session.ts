@@ -11,7 +11,7 @@ import type {
   SlashCommand,
   query as sdkQuery,
 } from '@anthropic-ai/claude-agent-sdk';
-import type { PermissionMode, ResolveRequestBody, SessionRunState } from '@arcremote/shared/api';
+import type { EffortLevel, PermissionMode, ResolveRequestBody, SessionRunState } from '@arcremote/shared/api';
 import type { McpServerFailure, PendingRequest, RequestOutcome } from '@arcremote/shared/events';
 import { claudeChildEnv, claudeOwner, CLAUDE_OWNER_ENV } from '../child-env';
 import {
@@ -19,6 +19,7 @@ import {
   putKnownTerminalCommands,
   putTaskEvent,
   putThinkingSummary,
+  setWebSessionEffort,
   setWebSessionModel,
   setWebSessionPermissionMode,
   setWebSessionTurnOpen,
@@ -51,6 +52,7 @@ export interface LiveSessionOptions {
   start: 'create' | 'resume';
   permissionMode: PermissionMode;
   model?: string | null;
+  effort?: EffortLevel | null;
   claudeBin?: string;
   clientApp: string;
   query: QueryFn;
@@ -163,6 +165,7 @@ export class LiveSession {
   private exited = false;
   private commands: SlashCommand[] = [];
   private models: ModelInfo[] = [];
+  private effort: EffortLevel | null;
   private terminalCommands: string[] = [];
   private resolveClosed: () => void = () => {};
   private closeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -172,6 +175,7 @@ export class LiveSession {
     this.dir = options.dir;
     this.log = options.log;
     this.db = options.db;
+    this.effort = options.effort ?? null;
     this.logLine = options.logLine ?? (() => {});
     this.owner = claudeOwner(options.machineId, options.sessionId);
     this.onRateLimit = options.onRateLimit ?? (() => {});
@@ -194,6 +198,7 @@ export class LiveSession {
       thinking: { type: 'adaptive', display: 'summarized' },
       toolConfig: { askUserQuestion: { previewFormat: 'markdown' } },
       ...(options.model ? { model: options.model } : {}),
+      ...(options.effort ? { effort: options.effort } : {}),
       env: claudeChildEnv(this.owner, {
         CLAUDE_AGENT_SDK_CLIENT_APP: options.clientApp,
         // The SDK swallows `session_state_changed` unless this is set, and `state` is read from those messages.
@@ -206,6 +211,9 @@ export class LiveSession {
     this.query = options.query({ prompt: this.input, options: queryOptions });
     void this.consume();
     void this.announceCapabilities();
+    // The CLI reports no effort of its own, so an adopted log would keep the level it held before a change made while stopped.
+    if (this.effort !== null)
+      this.appendSynthetic({ type: 'system', subtype: 'status', status: null, effort: this.effort });
   }
 
   /** The text of the first message sent through this process; the session list shows it until the transcript exists. */
@@ -333,7 +341,27 @@ export class LiveSession {
     setWebSessionModel(this.db, this.sessionId, model);
     this.appendSynthetic({ type: 'system', subtype: 'status', status: null, model });
     this.onChange();
+    // A model switch may fall back to that model's saved effort, so the session's chosen level is sent again.
+    if (this.effort !== null) {
+      try {
+        await this.query.applyFlagSettings({ effortLevel: this.effort });
+      } catch (err) {
+        this.logLine(
+          `arcremote-session: ${this.sessionId} could not keep effort after a model change: ${errorText(err)}`,
+        );
+      }
+    }
     return model;
+  }
+
+  async setEffort(effort: EffortLevel): Promise<EffortLevel> {
+    this.assertLive();
+    await this.query.applyFlagSettings({ effortLevel: effort });
+    this.effort = effort;
+    setWebSessionEffort(this.db, this.sessionId, effort);
+    this.appendSynthetic({ type: 'system', subtype: 'status', status: null, effort });
+    this.onChange();
+    return effort;
   }
 
   async stopTask(taskId: string): Promise<void> {

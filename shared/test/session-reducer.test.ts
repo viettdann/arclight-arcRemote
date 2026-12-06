@@ -257,17 +257,27 @@ test('entries Claude Code writes itself are not user bubbles, and a slash comman
   ]);
 });
 
-test('a mode or model change logged as a status is what a reconnecting viewer reads', () => {
+test('a mode, model or effort change logged as a status is what a reconnecting viewer reads', () => {
   const state = reduceAll(initialSessionState, [
     ...events,
     {
       seq: events.length + 1,
       ...sdk({ type: 'system', subtype: 'status', uuid: 's-1', status: null, permissionMode: 'bypassPermissions' }),
     },
-    { seq: events.length + 2, ...sdk({ type: 'system', subtype: 'status', uuid: 's-2', status: null, model: 'opus' }) },
+    {
+      seq: events.length + 2,
+      ...sdk({ type: 'system', subtype: 'status', uuid: 's-2', status: null, effort: 'xhigh' }),
+    },
+    { seq: events.length + 3, ...sdk({ type: 'system', subtype: 'status', uuid: 's-3', status: null, model: 'opus' }) },
+    {
+      seq: events.length + 4,
+      ...sdk({ type: 'system', subtype: 'status', uuid: 's-4', status: null, effort: 'turbo' }),
+    },
   ]);
   expect(state.permissionMode).toBe('bypassPermissions');
   expect(state.model).toBe('opus');
+  // A later status without a valid effort keeps the chosen one.
+  expect(state.effort).toBe('xhigh');
 });
 
 test('an advisor call is answered by the result block of its own assistant message, and names its model', () => {

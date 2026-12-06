@@ -19,6 +19,7 @@ import {
   type GitPushMode,
   type GitRemoteResponse,
   type GitStatusResponse,
+  type EffortLevel,
   type MachineInfo,
   type MachineStatus,
   type MentionsResponse,
@@ -32,6 +33,7 @@ import {
   type SendMessageResponse,
   type SessionIdResponse,
   type SessionSummary,
+  type SetEffortResponse,
   type SetModelResponse,
   type SetPermissionModeResponse,
   type UpdateMachineRequest,
@@ -192,11 +194,15 @@ export const createSession = (
   m: string,
   pid: string,
   message: OutgoingMessage,
-  options: { permissionMode?: PermissionMode; model?: string } = {},
+  options: { permissionMode?: PermissionMode; model?: string; effort?: EffortLevel } = {},
 ) =>
   api<SessionIdResponse>(machinePath(m, M.sessions(pid)), {
     method: 'POST',
-    body: messageForm(message, { permissionMode: options.permissionMode, model: options.model }),
+    body: messageForm(message, {
+      permissionMode: options.permissionMode,
+      model: options.model,
+      effort: options.effort,
+    }),
   });
 
 export const forkSession = (m: string, pid: string, sid: string) =>
@@ -226,6 +232,8 @@ export const setPermissionMode = (m: string, pid: string, sid: string, mode: Per
   api<SetPermissionModeResponse>(machinePath(m, M.permissionMode(pid, sid)), { method: 'POST', body: { mode } });
 export const setModel = (m: string, pid: string, sid: string, model: string) =>
   api<SetModelResponse>(machinePath(m, M.model(pid, sid)), { method: 'POST', body: { model } });
+export const setEffort = (m: string, pid: string, sid: string, effort: EffortLevel) =>
+  api<SetEffortResponse>(machinePath(m, M.effort(pid, sid)), { method: 'POST', body: { effort } });
 export const interruptSession = (m: string, pid: string, sid: string) =>
   api<OkResponse>(machinePath(m, M.interrupt(pid, sid)), { method: 'POST' });
 export const stopTask = (m: string, pid: string, sid: string, taskId: string) =>

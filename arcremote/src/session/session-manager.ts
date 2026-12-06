@@ -15,6 +15,7 @@ import {
 import {
   CLAUDE_USAGE_WINDOW_LABELS,
   type ClaudeUsageResponse,
+  type EffortLevel,
   type PermissionMode,
   type Project,
   SESSIONS_CHANGED,
@@ -117,7 +118,7 @@ export interface SessionManagerOptions {
 }
 
 export interface EnsureLiveOptions {
-  create?: { permissionMode: PermissionMode; model?: string | null };
+  create?: { permissionMode: PermissionMode; model?: string | null; effort?: EffortLevel | null };
   force?: boolean;
 }
 
@@ -449,6 +450,7 @@ export class SessionManager {
     await this.exiting.get(sessionId);
     let permissionMode: PermissionMode;
     let model: string | null;
+    let effort: EffortLevel | null;
     let history: SessionMessage[] = [];
     let begin: 'create' | 'resume' = 'resume';
     // True when the transcript moved on outside this app, which leaves a cached log without those turns.
@@ -457,7 +459,8 @@ export class SessionManager {
       begin = 'create';
       permissionMode = opts.create.permissionMode;
       model = opts.create.model ?? null;
-      insertWebSession(this.db, { sessionId, permissionMode, model });
+      effort = opts.create.effort ?? null;
+      insertWebSession(this.db, { sessionId, permissionMode, model, effort });
     } else {
       const row = getWebSession(this.db, sessionId);
       const info = await this.readInfo(sessionId, { dir });
@@ -479,6 +482,7 @@ export class SessionManager {
       }
       permissionMode = row.permissionMode;
       model = row.model;
+      effort = row.effort;
       // A session whose first process died before writing anything has no transcript to resume.
       if (info === undefined && !(await this.hasTranscript(dir, sessionId))) begin = 'create';
       else if (stale || !this.cold.has(sessionId)) {
@@ -510,6 +514,7 @@ export class SessionManager {
         start: begin,
         permissionMode,
         model,
+        effort,
         claudeBin: this.claudeBin,
         clientApp: this.clientApp,
         query: this.query,

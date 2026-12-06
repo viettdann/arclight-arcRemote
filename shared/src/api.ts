@@ -48,6 +48,7 @@ export const ROUTES = {
     messages: (pid: string, sid: string) => `/projects/${seg(pid)}/sessions/${seg(sid)}/messages`,
     permissionMode: (pid: string, sid: string) => `/projects/${seg(pid)}/sessions/${seg(sid)}/permission-mode`,
     model: (pid: string, sid: string) => `/projects/${seg(pid)}/sessions/${seg(sid)}/model`,
+    effort: (pid: string, sid: string) => `/projects/${seg(pid)}/sessions/${seg(sid)}/effort`,
     interrupt: (pid: string, sid: string) => `/projects/${seg(pid)}/sessions/${seg(sid)}/interrupt`,
     stopTask: (pid: string, sid: string, taskId: string) =>
       `/projects/${seg(pid)}/sessions/${seg(sid)}/tasks/${seg(taskId)}/stop`,
@@ -71,6 +72,9 @@ export type ApiErrorBody = z.infer<typeof ApiErrorBody>;
 
 export const PermissionModeSchema = z.enum(['default', 'acceptEdits', 'bypassPermissions', 'plan', 'dontAsk', 'auto']);
 export type PermissionMode = z.infer<typeof PermissionModeSchema>;
+export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+export const EffortLevelSchema = z.enum(EFFORT_LEVELS);
+export type EffortLevel = z.infer<typeof EffortLevelSchema>;
 
 export const SessionStateSchema = z.enum(['idle', 'running', 'requires_action']);
 export type SessionRunState = z.infer<typeof SessionStateSchema>;
@@ -259,9 +263,10 @@ export const SessionSummary = z.object({
   tag: z.string().optional(),
   archived: z.boolean().optional(),
   state: SessionStateSchema.nullable(),
-  /** Web sessions only: the stored mode and model the next start will use, since a session that is not live reports neither on its stream. */
+  /** Web sessions only: the stored mode, model and effort the next start will use, since a session that is not live reports none of them on its stream. */
   permissionMode: PermissionModeSchema.optional(),
   model: z.string().nullable().optional(),
+  effort: EffortLevelSchema.nullable().optional(),
 });
 export type SessionSummary = z.infer<typeof SessionSummary>;
 export const ListSessionsResponse = z.array(SessionSummary);
@@ -276,6 +281,7 @@ export const CreateSessionFields = z.object({
   text: z.string(),
   permissionMode: PermissionModeSchema.default('bypassPermissions'),
   model: z.string().min(1).optional(),
+  effort: EffortLevelSchema.optional(),
 });
 export type CreateSessionFields = z.infer<typeof CreateSessionFields>;
 export const SessionIdResponse = z.object({ sessionId: z.string() });
@@ -303,6 +309,11 @@ export const SetModelRequest = z.object({ model: z.string().min(1) });
 export type SetModelRequest = z.infer<typeof SetModelRequest>;
 export const SetModelResponse = z.object({ model: z.string() });
 export type SetModelResponse = z.infer<typeof SetModelResponse>;
+
+export const SetEffortRequest = z.object({ effort: EffortLevelSchema });
+export type SetEffortRequest = z.infer<typeof SetEffortRequest>;
+export const SetEffortResponse = z.object({ effort: EffortLevelSchema });
+export type SetEffortResponse = z.infer<typeof SetEffortResponse>;
 
 /** The slice of `Query.getContextUsage()` the context meter reads; the route returns the SDK's whole result. */
 export const ContextUsageResponse = z.looseObject({

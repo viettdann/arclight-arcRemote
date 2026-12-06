@@ -1,4 +1,4 @@
-import type { PermissionMode } from '@arcremote/shared/api';
+import type { EffortLevel, PermissionMode } from '@arcremote/shared/api';
 import { index, integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
 export const meta = sqliteTable('meta', {
@@ -17,6 +17,7 @@ export const webSessions = sqliteTable('web_sessions', {
   sessionId: text('session_id').primaryKey(),
   permissionMode: text('permission_mode').$type<PermissionMode>().notNull(),
   model: text('model'),
+  effort: text('effort').$type<EffortLevel>(),
   lastWriteMs: integer('last_write_ms'),
   createdAt: integer('created_at').notNull(),
   turnOpen: integer('turn_open', { mode: 'boolean' }).notNull().default(false),

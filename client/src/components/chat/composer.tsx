@@ -1,5 +1,8 @@
 import {
   DEFAULT_MODEL_VALUE,
+  EFFORT_LEVELS,
+  type EffortLevel,
+  EffortLevelSchema,
   IMAGE_MEDIA_TYPES,
   latestModels,
   MAX_IMAGE_BYTES,
@@ -41,6 +44,7 @@ import {
   listMachines,
   qk,
   sendMessage,
+  setEffort,
   setModel,
   setPermissionMode,
   listSessions,
@@ -65,6 +69,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { InputGroup, InputGroupAddon, InputGroupTextarea } from '@/components/ui/input-group';
@@ -106,6 +111,13 @@ const MODE_ICONS: Record<PermissionMode, LucideIcon> = {
   auto: ShieldCheckIcon,
 };
 const DEFAULT_MODE: PermissionMode = 'bypassPermissions';
+const EFFORT_LABELS: Record<EffortLevel, string> = {
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  xhigh: 'XHigh',
+  max: 'Max',
+};
 // The first arcremote whose message route reads `priority=now`.
 const SEND_NOW_SINCE = '1.1.0';
 // Only the modes that rarely stop for approval are offered; a session can still report the others.
@@ -133,9 +145,10 @@ interface DraftImage {
 
 interface StoredDraft {
   text: string;
-  /** New-session drafts only: the mode and model the session will start with. */
+  /** New-session drafts only: the mode, model and effort the session will start with. */
   mode?: PermissionMode;
   model?: string;
+  effort?: EffortLevel;
 }
 
 let imageCounter = 0;
@@ -162,6 +175,7 @@ function storedDraft(key: string): Partial<StoredDraft> {
       text: typeof stored.text === 'string' ? stored.text : undefined,
       mode: MODE_OPTIONS.some((option) => option.mode === stored.mode) ? stored.mode : undefined,
       model: typeof stored.model === 'string' ? stored.model : undefined,
+      effort: EffortLevelSchema.safeParse(stored.effort).data,
     };
   } catch {
     return {};
@@ -170,7 +184,8 @@ function storedDraft(key: string): Partial<StoredDraft> {
 
 function writeStoredDraft(key: string, draft: StoredDraft): void {
   try {
-    if (draft.text === '' && draft.mode === undefined && draft.model === undefined) localStorage.removeItem(key);
+    if (draft.text === '' && draft.mode === undefined && draft.model === undefined && draft.effort === undefined)
+      localStorage.removeItem(key);
     else localStorage.setItem(key, JSON.stringify(draft));
   } catch {
     // Storage can be blocked entirely (private mode); a draft that cannot be stored is only lost on reload.
@@ -180,10 +195,10 @@ function writeStoredDraft(key: string, draft: StoredDraft): void {
 /** The text goes to localStorage, which reads synchronously for the first render; the images go to IndexedDB. */
 function writeDraft(
   key: string,
-  draft: { text: string; images: DraftImage[]; mode?: PermissionMode; model?: string },
+  draft: { text: string; images: DraftImage[]; mode?: PermissionMode; model?: string; effort?: EffortLevel },
   withImages: boolean,
 ): void {
-  writeStoredDraft(key, { text: draft.text, mode: draft.mode, model: draft.model });
+  writeStoredDraft(key, { text: draft.text, mode: draft.mode, model: draft.model, effort: draft.effort });
   if (withImages)
     void saveDraftImages(
       key,
@@ -382,14 +397,18 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
   const [modelOverride, setModelOverride] = useState<{ base: string | null; value: string } | null>(() =>
     sessionId === null && initial.model ? { base: null, value: initial.model } : null,
   );
+  const [effortOverride, setEffortOverride] = useState<{ base: EffortLevel | null; value: EffortLevel } | null>(() =>
+    sessionId === null && initial.effort ? { base: null, value: initial.effort } : null,
+  );
   const draftMode = sessionId === null ? modeOverride?.value : undefined;
   const draftModel = sessionId === null ? modelOverride?.value : undefined;
+  const draftEffort = sessionId === null ? effortOverride?.value : undefined;
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const libraryRef = useRef<HTMLInputElement>(null);
   const cameraRef = useRef<HTMLInputElement>(null);
-  const latest = useRef({ text, images, mode: draftMode, model: draftModel });
-  latest.current = { text, images, mode: draftMode, model: draftModel };
+  const latest = useRef({ text, images, mode: draftMode, model: draftModel, effort: draftEffort });
+  latest.current = { text, images, mode: draftMode, model: draftModel, effort: draftEffort };
   // Set when the draft has moved on (session created or forked): the unmount write must not bring it back.
   const draftClosed = useRef(false);
   // Until the stored images are read, a write would replace them with the empty list the composer starts with.
@@ -400,10 +419,10 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
   useEffect(() => {
     const timer = setTimeout(() => {
       if (!draftClosed.current)
-        writeDraft(storageKey, { text, images, mode: draftMode, model: draftModel }, imagesLoaded);
+        writeDraft(storageKey, { text, images, mode: draftMode, model: draftModel, effort: draftEffort }, imagesLoaded);
     }, DRAFT_WRITE_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [storageKey, text, images, draftMode, draftModel, imagesLoaded]);
+  }, [storageKey, text, images, draftMode, draftModel, draftEffort, imagesLoaded]);
 
   // An effect, not the initial state: object URLs made during render would be revoked by StrictMode's simulated unmount.
   useEffect(() => {
@@ -466,6 +485,11 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
     modelOverride && modelOverride.base === state.model
       ? modelOverride.value
       : (reportedModel ?? stored?.model ?? null);
+  const reportedEffort = stopped ? (stored.effort ?? null) : state.effort;
+  const effort =
+    effortOverride && effortOverride.base === state.effort
+      ? effortOverride.value
+      : (reportedEffort ?? stored?.effort ?? null);
   // An override whose base the stream has left is dropped: the stream returning to that base later must not revive it.
   useEffect(() => {
     if (modeOverride && modeOverride.base !== state.permissionMode) setModeOverride(null);
@@ -473,6 +497,9 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
   useEffect(() => {
     if (modelOverride && modelOverride.base !== state.model) setModelOverride(null);
   }, [modelOverride, state.model]);
+  useEffect(() => {
+    if (effortOverride && effortOverride.base !== state.effort) setEffortOverride(null);
+  }, [effortOverride, state.effort]);
   // A session that is not live has reported no models, so the machine's last known list stands in.
   const knownModels = useQuery({
     queryKey: qk.models(machineId),
@@ -517,6 +544,17 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
     },
     onError: failed('Could not change the model'),
   });
+  const changeEffort = useMutation({
+    mutationFn: (next: EffortLevel) => {
+      if (sessionId === null) return Promise.resolve({ effort: next });
+      return setEffort(machineId, projectId, sessionId, next);
+    },
+    onSuccess: (result) => {
+      setEffortOverride({ base: state.effort, value: result.effort });
+      void queryClient.invalidateQueries({ queryKey: qk.sessions(machineId, projectId) });
+    },
+    onError: failed('Could not change the effort'),
+  });
   const interrupt = useMutation({
     mutationFn: () => {
       if (sessionId === null) throw new Error('There is no session to stop yet.');
@@ -551,6 +589,7 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
         const created = await createSession(machineId, projectId, message, {
           permissionMode: mode,
           model: modelOverride?.value,
+          effort: effortOverride?.value,
         });
         return { created: created.sessionId };
       }
@@ -876,6 +915,7 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
                   }
                 >
                   <span className="min-w-0 max-w-[16ch] truncate">{modelLabel}</span>
+                  <span className="shrink-0">· {effort === null ? 'Default' : EFFORT_LABELS[effort]}</span>
                   <ChevronDownIcon />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent side="top" align="start" className="w-64">
@@ -907,6 +947,21 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
                           : 'No models reported yet'}
                     </p>
                   ) : null}
+                  <DropdownMenuSeparator />
+                  <p className="px-1.5 pt-1 text-muted-foreground text-xs">Effort</p>
+                  <div className="flex gap-0.5">
+                    {EFFORT_LEVELS.map((level) => (
+                      <DropdownMenuItem
+                        key={level}
+                        className={`flex-1 justify-center px-1 text-xs pointer-coarse:min-h-10 pointer-coarse:text-sm ${level === effort ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground'}`}
+                        onClick={() => {
+                          if (level !== effort && !changeEffort.isPending) changeEffort.mutate(level);
+                        }}
+                      >
+                        {EFFORT_LABELS[level]}
+                      </DropdownMenuItem>
+                    ))}
+                  </div>
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>

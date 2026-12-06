@@ -1,6 +1,6 @@
 import type { ModelInfo, SlashCommand } from '@anthropic-ai/claude-agent-sdk';
-import type { PermissionMode, SessionRunState } from './api';
-import { CLAUDE_USAGE_WINDOW_LABELS, PermissionModeSchema } from './api';
+import type { EffortLevel, PermissionMode, SessionRunState } from './api';
+import { CLAUDE_USAGE_WINDOW_LABELS, EffortLevelSchema, PermissionModeSchema } from './api';
 import type { LogEvent, McpServerFailure, PendingRequest } from './events';
 import { startupFailureText } from './startup-failure';
 
@@ -96,6 +96,7 @@ export interface SessionState {
   models: ModelInfo[];
   permissionMode: PermissionMode | null;
   model: string | null;
+  effort: EffortLevel | null;
   /** The model the `advisor` tool consults; null until a message's usage names it. */
   advisorModel: string | null;
   lastSeq: number;
@@ -116,6 +117,7 @@ export const initialSessionState: SessionState = {
   models: [],
   permissionMode: null,
   model: null,
+  effort: null,
   advisorModel: null,
   lastSeq: 0,
   active: {},
@@ -480,6 +482,11 @@ function applyTaskEvent(state: SessionState, taskId: string, message: Loose): Se
   }
 }
 
+function effortOf(message: Loose, state: SessionState): EffortLevel | null {
+  const effort = EffortLevelSchema.safeParse(message.effort);
+  return effort.success ? effort.data : state.effort;
+}
+
 function reduceSystem(state: SessionState, id: string, message: Loose): SessionState {
   switch (message.subtype) {
     case 'init': {
@@ -488,6 +495,7 @@ function reduceSystem(state: SessionState, id: string, message: Loose): SessionS
         ...state,
         model: str(message.model) ?? state.model,
         permissionMode: mode.success ? mode.data : state.permissionMode,
+        effort: effortOf(message, state),
       };
     }
     case 'status': {
@@ -496,6 +504,7 @@ function reduceSystem(state: SessionState, id: string, message: Loose): SessionS
         ...state,
         permissionMode: mode.success ? mode.data : state.permissionMode,
         model: str(message.model) ?? state.model,
+        effort: effortOf(message, state),
       };
     }
     case 'session_state_changed': {

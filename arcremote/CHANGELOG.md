@@ -2,6 +2,10 @@
 
 ## 1.5.1
 
+### Added
+
+- Web sessions keep a reasoning effort (`low`, `medium`, `high`, `xhigh` or `max`). `POST /projects/:pid/sessions` takes an `effort` field, `POST /projects/:pid/sessions/:sid/effort` with `{ "effort" }` changes it on a running session or stores it for the next start, and the session list returns it with the stored mode and model. A change is logged as a `status` event carrying `effort`, a fork keeps the source's effort, and a model switch applies the chosen effort again.
+
 ### Changed
 
 - `GET /projects/:pid/mentions` also lists files in the project's top-level `docs`, `plans`, `notes` and `specs` folders when `.gitignore` hides them. `.ignore` and `.rgignore` still apply there, and `node_modules` inside them stays out.
