@@ -10,11 +10,13 @@
 
 - `GET /projects/:pid/mentions` also lists files in the project's top-level `docs`, `plans`, `notes` and `specs` folders when `.gitignore` hides them. `.ignore` and `.rgignore` still apply there, and `node_modules` inside them stays out.
 - A session blocked by the updated Consumer Terms, or by resuming a conversation that no longer exists, shows what to do instead of a `failed to start` code.
+- In `auto` permission mode, a turn with an action that auto mode could not check now ends as failed instead of carrying on (Claude Agent SDK 0.3.337). Set `CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=1` in arcremote's environment to keep the old behavior.
 
 ### Fixed
 
 - hono is updated to 4.13.23, so a request without a Host header is routed by its full path instead of with its first segment dropped. The update also brings hono's router and middleware security fixes.
 - Subagent history now shows every tool call and result when a subagent ran tools in parallel (Claude Agent SDK 0.3.335).
+- A session that fails after a background agent reports back shows the error's text instead of only an exit code (Claude Agent SDK 0.3.336).
 
 ## 1.5.0
 
