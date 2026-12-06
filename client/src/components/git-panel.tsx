@@ -433,7 +433,7 @@ function RemoteActions({
   const push = (mode: GitPushMode) => act(() => gitPush(machineId, projectId, mode), 'Push complete');
 
   return (
-    <div className="grid min-w-0 grid-cols-3 gap-2">
+    <div className="grid min-w-0 grid-cols-[1fr_1fr_auto] gap-2">
       <div className="flex min-w-0">
         <Button
           variant={status.behind > 0 ? 'default' : 'outline'}
@@ -442,7 +442,8 @@ function RemoteActions({
           onClick={() => pull(false)}
         >
           <ArrowDownToLineIcon />
-          <span className="truncate">Pull{status.behind > 0 ? ` ${status.behind}` : ''}</span>
+          <span className="truncate">Pull</span>
+          {status.behind > 0 ? <span className="shrink-0 tabular-nums">{status.behind}</span> : null}
         </Button>
         <DropdownMenu>
           <DropdownMenuTrigger
@@ -484,7 +485,8 @@ function RemoteActions({
             onClick={() => push('normal')}
           >
             <ArrowUpFromLineIcon />
-            <span className="truncate">Push{status.ahead > 0 ? ` ${status.ahead}` : ''}</span>
+            <span className="truncate">Push</span>
+            {status.ahead > 0 ? <span className="shrink-0 tabular-nums">{status.ahead}</span> : null}
           </Button>
           <DropdownMenu>
             <DropdownMenuTrigger
