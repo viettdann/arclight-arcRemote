@@ -206,7 +206,7 @@ export function setWebSessionModel(db: ArcremoteDb, sessionId: string, model: st
   db.update(webSessions).set({ model }).where(eq(webSessions.sessionId, sessionId)).run();
 }
 
-export function setWebSessionEffort(db: ArcremoteDb, sessionId: string, effort: EffortLevel): void {
+export function setWebSessionEffort(db: ArcremoteDb, sessionId: string, effort: EffortLevel | null): void {
   db.update(webSessions).set({ effort }).where(eq(webSessions.sessionId, sessionId)).run();
 }
 

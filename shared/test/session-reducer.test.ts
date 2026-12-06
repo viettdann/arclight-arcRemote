@@ -280,6 +280,26 @@ test('a mode, model or effort change logged as a status is what a reconnecting v
   expect(state.effort).toBe('xhigh');
 });
 
+test('an effort reset to the default clears the chosen level, and the level Claude Code ran on is read with its model', () => {
+  const state = reduceAll(initialSessionState, [
+    ...events,
+    { seq: events.length + 1, ...sdk({ type: 'system', subtype: 'status', uuid: 'e-1', status: null, effort: 'max' }) },
+    { seq: events.length + 2, ...sdk({ type: 'system', subtype: 'status', uuid: 'e-2', status: null, effort: null }) },
+    {
+      seq: events.length + 3,
+      ...sdk({
+        type: 'system',
+        subtype: 'status',
+        uuid: 'e-3',
+        status: null,
+        defaultEffort: { model: 'opus', level: 'medium' },
+      }),
+    },
+  ]);
+  expect(state.effort).toBeNull();
+  expect(state.defaultEffort).toEqual({ model: 'opus', level: 'medium' });
+});
+
 test('an advisor call is answered by the result block of its own assistant message, and names its model', () => {
   const usage = { iterations: [{ type: 'message' }, { type: 'advisor_message', model: 'claude-advisor-test' }] };
   const state = reduceAll(initialSessionState, [

@@ -1,5 +1,6 @@
 import type {
   CanUseTool,
+  HookCallback,
   ModelInfo,
   Options,
   PermissionResult,
@@ -11,7 +12,13 @@ import type {
   SlashCommand,
   query as sdkQuery,
 } from '@anthropic-ai/claude-agent-sdk';
-import type { EffortLevel, PermissionMode, ResolveRequestBody, SessionRunState } from '@arcremote/shared/api';
+import {
+  type EffortLevel,
+  EffortLevelSchema,
+  type PermissionMode,
+  type ResolveRequestBody,
+  type SessionRunState,
+} from '@arcremote/shared/api';
 import type { McpServerFailure, PendingRequest, RequestOutcome } from '@arcremote/shared/events';
 import { claudeChildEnv, claudeOwner, CLAUDE_OWNER_ENV } from '../child-env';
 import {
@@ -166,6 +173,9 @@ export class LiveSession {
   private commands: SlashCommand[] = [];
   private models: ModelInfo[] = [];
   private effort: EffortLevel | null;
+  private model: string | null;
+  // The last default level logged, so a turn on the same default adds nothing to the log.
+  private loggedDefaultEffort: string | undefined;
   private terminalCommands: string[] = [];
   private resolveClosed: () => void = () => {};
   private closeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -176,6 +186,7 @@ export class LiveSession {
     this.log = options.log;
     this.db = options.db;
     this.effort = options.effort ?? null;
+    this.model = options.model ?? null;
     this.logLine = options.logLine ?? (() => {});
     this.owner = claudeOwner(options.machineId, options.sessionId);
     this.onRateLimit = options.onRateLimit ?? (() => {});
@@ -199,6 +210,7 @@ export class LiveSession {
       toolConfig: { askUserQuestion: { previewFormat: 'markdown' } },
       ...(options.model ? { model: options.model } : {}),
       ...(options.effort ? { effort: options.effort } : {}),
+      hooks: { Stop: [{ hooks: [this.onStopHook] }] },
       env: claudeChildEnv(this.owner, {
         CLAUDE_AGENT_SDK_CLIENT_APP: options.clientApp,
         // The SDK swallows `session_state_changed` unless this is set, and `state` is read from those messages.
@@ -212,8 +224,7 @@ export class LiveSession {
     void this.consume();
     void this.announceCapabilities();
     // The CLI reports no effort of its own, so an adopted log would keep the level it held before a change made while stopped.
-    if (this.effort !== null)
-      this.appendSynthetic({ type: 'system', subtype: 'status', status: null, effort: this.effort });
+    this.appendSynthetic({ type: 'system', subtype: 'status', status: null, effort: this.effort });
   }
 
   /** The text of the first message sent through this process; the session list shows it until the transcript exists. */
@@ -335,26 +346,27 @@ export class LiveSession {
     return effective;
   }
 
-  async setModel(model: string): Promise<string> {
+  /** `effort` undefined keeps the session's level; null goes to the new model's default. */
+  async setModel(model: string, effort?: EffortLevel | null): Promise<{ model: string; effort: EffortLevel | null }> {
     this.assertLive();
     await this.query.setModel(model);
+    this.model = model;
     setWebSessionModel(this.db, this.sessionId, model);
     this.appendSynthetic({ type: 'system', subtype: 'status', status: null, model });
     this.onChange();
-    // A model switch may fall back to that model's saved effort, so the session's chosen level is sent again.
-    if (this.effort !== null) {
-      try {
-        await this.query.applyFlagSettings({ effortLevel: this.effort });
-      } catch (err) {
-        this.logLine(
-          `arcremote-session: ${this.sessionId} could not keep effort after a model change: ${errorText(err)}`,
-        );
-      }
+    // A model switch may fall back to that model's saved effort, so the level is always sent after it.
+    const next = effort === undefined ? this.effort : effort;
+    if (next === null && effort === undefined) return { model, effort: null };
+    try {
+      await this.setEffort(next);
+    } catch (err) {
+      this.logLine(`arcremote-session: ${this.sessionId} could not set effort after a model change: ${errorText(err)}`);
     }
-    return model;
+    return { model, effort: this.effort };
   }
 
-  async setEffort(effort: EffortLevel): Promise<EffortLevel> {
+  /** Null goes back to the model's default effort. */
+  async setEffort(effort: EffortLevel | null): Promise<EffortLevel | null> {
     this.assertLive();
     await this.query.applyFlagSettings({ effortLevel: effort });
     this.effort = effort;
@@ -665,6 +677,22 @@ export class LiveSession {
       this.logLine(`arcremote-session: could not stop what ${this.sessionId} left running: ${errorText(err)}`);
     }
   }
+
+  // Claude Code reports the level it ran a turn on only to hooks, and that level is the model's default while none is chosen.
+  private readonly onStopHook: HookCallback = async (input) => {
+    const level = input.hook_event_name === 'Stop' ? EffortLevelSchema.safeParse(input.effort?.level) : undefined;
+    if (this.effort !== null || !level?.success) return {};
+    const key = `${this.model ?? ''}:${level.data}`;
+    if (key === this.loggedDefaultEffort) return {};
+    this.loggedDefaultEffort = key;
+    this.appendSynthetic({
+      type: 'system',
+      subtype: 'status',
+      status: null,
+      defaultEffort: { model: this.model, level: level.data },
+    });
+    return {};
+  };
 
   private appendSynthetic(fields: Record<string, unknown>): void {
     const message = { ...fields, uuid: crypto.randomUUID(), session_id: this.sessionId } as unknown as SDKMessage;

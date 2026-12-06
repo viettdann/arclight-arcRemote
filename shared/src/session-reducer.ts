@@ -97,6 +97,8 @@ export interface SessionState {
   permissionMode: PermissionMode | null;
   model: string | null;
   effort: EffortLevel | null;
+  /** The level Claude Code ran the last turn on while no effort was chosen, and the model that turn ran on. */
+  defaultEffort: { model: string | null; level: EffortLevel } | null;
   /** The model the `advisor` tool consults; null until a message's usage names it. */
   advisorModel: string | null;
   lastSeq: number;
@@ -118,6 +120,7 @@ export const initialSessionState: SessionState = {
   permissionMode: null,
   model: null,
   effort: null,
+  defaultEffort: null,
   advisorModel: null,
   lastSeq: 0,
   active: {},
@@ -483,8 +486,16 @@ function applyTaskEvent(state: SessionState, taskId: string, message: Loose): Se
 }
 
 function effortOf(message: Loose, state: SessionState): EffortLevel | null {
+  if (message.effort === null) return null;
   const effort = EffortLevelSchema.safeParse(message.effort);
   return effort.success ? effort.data : state.effort;
+}
+
+function defaultEffortOf(message: Loose, state: SessionState): SessionState['defaultEffort'] {
+  const reported = isObject(message.defaultEffort) ? message.defaultEffort : undefined;
+  const level = EffortLevelSchema.safeParse(reported?.level);
+  if (!reported || !level.success) return state.defaultEffort;
+  return { model: str(reported.model) ?? null, level: level.data };
 }
 
 function reduceSystem(state: SessionState, id: string, message: Loose): SessionState {
@@ -505,6 +516,7 @@ function reduceSystem(state: SessionState, id: string, message: Loose): SessionS
         permissionMode: mode.success ? mode.data : state.permissionMode,
         model: str(message.model) ?? state.model,
         effort: effortOf(message, state),
+        defaultEffort: defaultEffortOf(message, state),
       };
     }
     case 'session_state_changed': {

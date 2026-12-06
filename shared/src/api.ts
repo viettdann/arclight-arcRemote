@@ -134,6 +134,7 @@ export const ModelsResponse = z.array(
     displayName: z.string(),
     description: z.string(),
     resolvedModel: z.string().optional(),
+    supportedEffortLevels: z.array(z.string()).optional(),
   }),
 );
 export type ModelsResponse = z.infer<typeof ModelsResponse>;
@@ -305,14 +306,16 @@ export type SetPermissionModeRequest = z.infer<typeof SetPermissionModeRequest>;
 export const SetPermissionModeResponse = z.object({ mode: PermissionModeSchema });
 export type SetPermissionModeResponse = z.infer<typeof SetPermissionModeResponse>;
 
-export const SetModelRequest = z.object({ model: z.string().min(1) });
+/** `effort` is the level to run the new model on, null for the model's default; absent keeps the session's level. */
+export const SetModelRequest = z.object({ model: z.string().min(1), effort: EffortLevelSchema.nullable().optional() });
 export type SetModelRequest = z.infer<typeof SetModelRequest>;
-export const SetModelResponse = z.object({ model: z.string() });
+export const SetModelResponse = z.object({ model: z.string(), effort: EffortLevelSchema.nullable().optional() });
 export type SetModelResponse = z.infer<typeof SetModelResponse>;
 
-export const SetEffortRequest = z.object({ effort: EffortLevelSchema });
+/** Null goes back to the model's default effort. */
+export const SetEffortRequest = z.object({ effort: EffortLevelSchema.nullable() });
 export type SetEffortRequest = z.infer<typeof SetEffortRequest>;
-export const SetEffortResponse = z.object({ effort: EffortLevelSchema });
+export const SetEffortResponse = z.object({ effort: EffortLevelSchema.nullable() });
 export type SetEffortResponse = z.infer<typeof SetEffortResponse>;
 
 /** The slice of `Query.getContextUsage()` the context meter reads; the route returns the SDK's whole result. */

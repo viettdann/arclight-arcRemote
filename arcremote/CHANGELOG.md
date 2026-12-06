@@ -4,7 +4,7 @@
 
 ### Added
 
-- Web sessions keep a reasoning effort (`low`, `medium`, `high`, `xhigh` or `max`). `POST /projects/:pid/sessions` takes an `effort` field, `POST /projects/:pid/sessions/:sid/effort` with `{ "effort" }` changes it on a running session or stores it for the next start, and the session list returns it with the stored mode and model. A change is logged as a `status` event carrying `effort`, a fork keeps the source's effort, and a model switch applies the chosen effort again.
+- Web sessions keep a reasoning effort (`low`, `medium`, `high`, `xhigh` or `max`). `POST /projects/:pid/sessions` takes an `effort` field, `POST /projects/:pid/sessions/:sid/effort` with `{ "effort" }` changes it on a running session or stores it for the next start, and `null` goes back to the model's default. The session list returns it with the stored mode and model. A change is logged as a `status` event carrying `effort`, and a fork keeps the source's effort. `POST /projects/:pid/sessions/:sid/model` takes an optional `effort` (a level or `null` for the new model's default) and returns the effort in effect; without it the session keeps its effort. While no effort is chosen, the level Claude Code ran a turn on is logged as a `status` event carrying `defaultEffort` with `model` and `level`.
 
 ### Changed
 

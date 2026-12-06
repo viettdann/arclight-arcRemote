@@ -321,11 +321,12 @@ export function sessionRoutes(deps: AppDeps): Hono {
     const body = SetModelRequest.safeParse(await c.req.json().catch(() => undefined));
     if (!body.success) throw invalid('A model is required.');
     const live = manager.live(sid);
-    if (live) return c.json({ model: await live.setModel(body.data.model) });
+    if (live) return c.json(await live.setModel(body.data.model, body.data.effort));
     await stoppedWebSession(project, sid);
     setWebSessionModel(db, sid, body.data.model);
+    if (body.data.effort !== undefined) setWebSessionEffort(db, sid, body.data.effort);
     manager.notifySessionsChanged(project.path);
-    return c.json({ model: body.data.model });
+    return c.json({ model: body.data.model, effort: body.data.effort ?? getWebSession(db, sid)?.effort ?? null });
   });
 
   app.post('/projects/:pid/sessions/:sid/effort', async (c) => {

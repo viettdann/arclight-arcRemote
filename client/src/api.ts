@@ -230,9 +230,9 @@ export const sendMessage = (
 
 export const setPermissionMode = (m: string, pid: string, sid: string, mode: PermissionMode) =>
   api<SetPermissionModeResponse>(machinePath(m, M.permissionMode(pid, sid)), { method: 'POST', body: { mode } });
-export const setModel = (m: string, pid: string, sid: string, model: string) =>
-  api<SetModelResponse>(machinePath(m, M.model(pid, sid)), { method: 'POST', body: { model } });
-export const setEffort = (m: string, pid: string, sid: string, effort: EffortLevel) =>
+export const setModel = (m: string, pid: string, sid: string, model: string, effort: EffortLevel | null) =>
+  api<SetModelResponse>(machinePath(m, M.model(pid, sid)), { method: 'POST', body: { model, effort } });
+export const setEffort = (m: string, pid: string, sid: string, effort: EffortLevel | null) =>
   api<SetEffortResponse>(machinePath(m, M.effort(pid, sid)), { method: 'POST', body: { effort } });
 export const interruptSession = (m: string, pid: string, sid: string) =>
   api<OkResponse>(machinePath(m, M.interrupt(pid, sid)), { method: 'POST' });

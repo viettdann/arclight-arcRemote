@@ -242,6 +242,16 @@ test('an effort changed while the session is stopped is what the next process an
   expect(efforts.at(-1)).toBe('low');
   processes[1]?.exit();
   await second.closed;
+
+  setWebSessionEffort(db, SID, null);
+  const third = await manager.ensureLive(DIR, SID);
+  const reset = (await manager.open(DIR, SID))
+    .since(0)
+    .flatMap((event) => (event.type === 'sdk' && 'effort' in event.message ? [event.message.effort] : []));
+  expect(processes[2]?.options.effort).toBeUndefined();
+  expect(reset.at(-1)).toBeNull();
+  processes[2]?.exit();
+  await third.closed;
   await manager.closeAll();
 });
 

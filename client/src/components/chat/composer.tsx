@@ -78,6 +78,8 @@ import { useDebounced } from '@/hooks/use-debounced';
 import { useProjectCommands } from '@/hooks/use-project-commands';
 import { ContextMeter } from './context-meter';
 import { loadDraftImages, saveDraftImages } from './draft-images';
+import { effortForModel, readEffortMemory, writeEffortMemory } from './effort-memory';
+import { EFFORT_LABELS, EffortPicker } from './effort-picker';
 
 const DRAFT_PREFIX = 'arcremote.draft.';
 const DRAFT_WRITE_DELAY_MS = 300;
@@ -111,13 +113,6 @@ const MODE_ICONS: Record<PermissionMode, LucideIcon> = {
   auto: ShieldCheckIcon,
 };
 const DEFAULT_MODE: PermissionMode = 'bypassPermissions';
-const EFFORT_LABELS: Record<EffortLevel, string> = {
-  low: 'Low',
-  medium: 'Medium',
-  high: 'High',
-  xhigh: 'XHigh',
-  max: 'Max',
-};
 // The first arcremote whose message route reads `priority=now`.
 const SEND_NOW_SINCE = '1.1.0';
 // Only the modes that rarely stop for approval are offered; a session can still report the others.
@@ -397,12 +392,14 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
   const [modelOverride, setModelOverride] = useState<{ base: string | null; value: string } | null>(() =>
     sessionId === null && initial.model ? { base: null, value: initial.model } : null,
   );
-  const [effortOverride, setEffortOverride] = useState<{ base: EffortLevel | null; value: EffortLevel } | null>(() =>
-    sessionId === null && initial.effort ? { base: null, value: initial.effort } : null,
-  );
+  const [effortOverride, setEffortOverride] = useState<{
+    base: EffortLevel | null;
+    value: EffortLevel | null;
+  } | null>(() => (sessionId === null && initial.effort ? { base: null, value: initial.effort } : null));
+  const [effortMemory, setEffortMemory] = useState(() => readEffortMemory(machineId));
   const draftMode = sessionId === null ? modeOverride?.value : undefined;
   const draftModel = sessionId === null ? modelOverride?.value : undefined;
-  const draftEffort = sessionId === null ? effortOverride?.value : undefined;
+  const draftEffort = sessionId === null ? (effortOverride?.value ?? undefined) : undefined;
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const libraryRef = useRef<HTMLInputElement>(null);
@@ -521,6 +518,38 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
       (entry) => runningModel?.resolvedModel !== undefined && entry.resolvedModel === runningModel.resolvedModel,
     );
   const modelLabel = (currentModel ?? runningModel)?.displayName ?? model ?? 'Default';
+  const effortLevelsOf = (entry: ModelsResponse[number] | undefined): EffortLevel[] =>
+    EFFORT_LEVELS.filter((level) => entry?.supportedEffortLevels?.includes(level));
+  const effortLevels = effortLevelsOf(currentModel ?? runningModel);
+  // Keyed by the model a value resolves to, so `default` and the alias it runs share one entry.
+  const effortKeyOf = (value: string | null): string => {
+    const entry = reportedModels.find((candidate) =>
+      value === null
+        ? candidate.value === DEFAULT_MODEL_VALUE
+        : candidate.value === value || candidate.resolvedModel === value,
+    );
+    return entry?.resolvedModel ?? entry?.value ?? value ?? DEFAULT_MODEL_VALUE;
+  };
+  const modelKey = effortKeyOf(model);
+  const knownDefaultEffort = effortMemory.defaults[modelKey];
+  const runningEffort = effort ?? knownDefaultEffort;
+  const rememberEffort = (update: (memory: typeof effortMemory) => typeof effortMemory) =>
+    setEffortMemory((current) => {
+      const next = update(current);
+      writeEffortMemory(machineId, next);
+      return next;
+    });
+  const reportedDefaultKey = state.defaultEffort ? effortKeyOf(state.defaultEffort.model) : undefined;
+  const reportedDefaultLevel = state.defaultEffort?.level;
+  useEffect(() => {
+    if (reportedDefaultKey === undefined || reportedDefaultLevel === undefined) return;
+    setEffortMemory((memory) => {
+      if (memory.defaults[reportedDefaultKey] === reportedDefaultLevel) return memory;
+      const next = { ...memory, defaults: { ...memory.defaults, [reportedDefaultKey]: reportedDefaultLevel } };
+      writeEffortMemory(machineId, next);
+      return next;
+    });
+  }, [reportedDefaultKey, reportedDefaultLevel, machineId]);
 
   const changeMode = useMutation({
     mutationFn: (next: PermissionMode) => {
@@ -534,26 +563,39 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
     onError: failed('Could not change the permission mode'),
   });
   const changeModel = useMutation({
-    mutationFn: (next: string) => {
-      if (sessionId === null) return Promise.resolve({ model: next });
-      return setModel(machineId, projectId, sessionId, next);
+    mutationFn: async (next: string) => {
+      const levels = effortLevelsOf(models.find((entry) => entry.value === next));
+      const nextEffort = effortForModel(effortMemory, effortKeyOf(next), levels);
+      if (sessionId === null) return { model: next, effort: nextEffort };
+      return setModel(machineId, projectId, sessionId, next, nextEffort);
     },
     onSuccess: (result) => {
       setModelOverride({ base: state.model, value: result.model });
+      setEffortOverride({ base: state.effort, value: result.effort ?? null });
       void queryClient.invalidateQueries({ queryKey: qk.sessions(machineId, projectId) });
     },
     onError: failed('Could not change the model'),
   });
   const changeEffort = useMutation({
-    mutationFn: (next: EffortLevel) => {
+    mutationFn: (next: EffortLevel | null) => {
       if (sessionId === null) return Promise.resolve({ effort: next });
       return setEffort(machineId, projectId, sessionId, next);
     },
+    // Shown at once: the menu stays open, and over the tunnel the slider would otherwise snap back until the reply.
+    onMutate: (next) => {
+      const previous = effortOverride;
+      setEffortOverride({ base: state.effort, value: next });
+      return { previous };
+    },
     onSuccess: (result) => {
       setEffortOverride({ base: state.effort, value: result.effort });
+      rememberEffort((memory) => ({ ...memory, chosen: { ...memory.chosen, [modelKey]: result.effort } }));
       void queryClient.invalidateQueries({ queryKey: qk.sessions(machineId, projectId) });
     },
-    onError: failed('Could not change the effort'),
+    onError: (error, _next, context) => {
+      setEffortOverride(context?.previous ?? null);
+      failed('Could not change the effort')(error);
+    },
   });
   const interrupt = useMutation({
     mutationFn: () => {
@@ -589,7 +631,7 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
         const created = await createSession(machineId, projectId, message, {
           permissionMode: mode,
           model: modelOverride?.value,
-          effort: effortOverride?.value,
+          effort: effortOverride?.value ?? undefined,
         });
         return { created: created.sessionId };
       }
@@ -915,7 +957,11 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
                   }
                 >
                   <span className="min-w-0 max-w-[16ch] truncate">{modelLabel}</span>
-                  <span className="shrink-0">· {effort === null ? 'Default' : EFFORT_LABELS[effort]}</span>
+                  {effortLevels.length > 0 ? (
+                    <span className="shrink-0 text-muted-foreground">
+                      · {runningEffort === undefined ? 'Default' : EFFORT_LABELS[runningEffort]}
+                    </span>
+                  ) : null}
                   <ChevronDownIcon />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent side="top" align="start" className="w-64">
@@ -947,21 +993,17 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
                           : 'No models reported yet'}
                     </p>
                   ) : null}
-                  <DropdownMenuSeparator />
-                  <p className="px-1.5 pt-1 text-muted-foreground text-xs">Effort</p>
-                  <div className="flex gap-0.5">
-                    {EFFORT_LEVELS.map((level) => (
-                      <DropdownMenuItem
-                        key={level}
-                        className={`flex-1 justify-center px-1 text-xs pointer-coarse:min-h-10 pointer-coarse:text-sm ${level === effort ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground'}`}
-                        onClick={() => {
-                          if (level !== effort && !changeEffort.isPending) changeEffort.mutate(level);
-                        }}
-                      >
-                        {EFFORT_LABELS[level]}
-                      </DropdownMenuItem>
-                    ))}
-                  </div>
+                  {effortLevels.length > 0 ? (
+                    <>
+                      <DropdownMenuSeparator />
+                      <EffortPicker
+                        levels={effortLevels}
+                        effort={effort}
+                        knownDefault={knownDefaultEffort}
+                        onPick={(next) => changeEffort.mutate(next)}
+                      />
+                    </>
+                  ) : null}
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
