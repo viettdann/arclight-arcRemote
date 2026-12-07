@@ -14,7 +14,7 @@
     },
     "arcremote": {
       "name": "@arcremote/arcremote",
-      "version": "1.5.0",
+      "version": "1.5.1",
       "dependencies": {
         "@anthropic-ai/claude-agent-sdk": "0.3.337",
         "@arcremote/shared": "workspace:*",
