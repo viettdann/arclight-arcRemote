@@ -64,6 +64,12 @@ export const MACHINES_CHANGED = 'machines_changed';
 /** Named SSE event on `ROUTES.machine.machineEvents`: a project's session list changed and must be refetched. */
 export const SESSIONS_CHANGED = 'sessions_changed';
 export const SessionsChangedData = z.object({ projectId: z.string() });
+/** Named SSE event every event stream sends while idle; a client that has seen one reads a long silence as a dead connection. */
+export const STREAM_PING = 'stream_ping';
+/** Sent as `retry:` on every event stream: how long the browser waits before reconnecting a dropped stream by itself. */
+export const STREAM_RETRY_MS = 1000;
+/** Query parameter standing in for the `Last-Event-ID` header on a session stream the client reopens itself; the header wins when both are sent. */
+export const LAST_EVENT_ID_PARAM = 'lastEventId';
 export type SessionsChangedData = z.infer<typeof SessionsChangedData>;
 
 /** Every error body, from the server and from a machine. */

@@ -6,7 +6,7 @@ import { openDb, putTaskEvent, type TaskEventMessage } from '../src/db';
 import { type HistoryReaders, loadHistory } from '../src/session/history';
 import { LiveSession, type QueryFn } from '../src/session/live-session';
 import { SessionLog } from '../src/session/session-log';
-import { eventStream } from '../src/session/sse';
+import { eventStream, eventStreamCursor } from '../src/session/sse';
 
 const SID = '11111111-1111-4111-8111-111111111111';
 const AGENT = 'toolu_agent';
@@ -204,6 +204,23 @@ test('a foreign epoch gets reset first and then the whole log', async () => {
     abort.abort();
   }
   expect(log.subscriberCount).toBe(0);
+});
+
+test('a reopened stream resumes from its query, and the browser retry header beats a stale query', async () => {
+  const log = new SessionLog();
+  for (const message of turn.slice(0, 3)) log.append({ type: 'sdk', message });
+  const url = `http://arcremote/events?lastEventId=${encodeURIComponent(`${log.epoch}:1`)}`;
+  const abort = new AbortController();
+  try {
+    const reopened = await readFrames(eventStream(log, eventStreamCursor(new Request(url)), abort.signal), 2);
+    expect(reopened.map((frame) => frame.id)).toEqual([`${log.epoch}:2`, `${log.epoch}:3`]);
+
+    const retried = new Request(url, { headers: { 'last-event-id': `${log.epoch}:2` } });
+    const resumed = await readFrames(eventStream(log, eventStreamCursor(retried), abort.signal), 1);
+    expect(resumed.map((frame) => frame.id)).toEqual([`${log.epoch}:3`]);
+  } finally {
+    abort.abort();
+  }
 });
 
 function scriptedQuery(messages: SDKMessage[]): QueryFn {

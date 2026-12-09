@@ -1,7 +1,8 @@
-import { MACHINES_CHANGED, ROUTES, SESSIONS_CHANGED, SessionsChangedData } from '@arcremote/shared/api';
+import { MACHINES_CHANGED, ROUTES, SESSIONS_CHANGED, STREAM_PING, SessionsChangedData } from '@arcremote/shared/api';
 import { type QueryClient, type QueryKey, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { isSessionListKey, machinePath, qk } from '@/api';
+import { onStreamWake, STREAM_CHECK_MS, STREAM_STALE_MS } from '@/lib/stream-wake';
 
 const FLUSH_MS = 300;
 const RETRY_MS = [1_000, 2_000, 5_000, 10_000];
@@ -23,6 +24,9 @@ function openChangeStream(
   let downTimer: ReturnType<typeof setInterval> | undefined;
   let source: EventSource | null = null;
   let attempts = 0;
+  let lastFrameAt = 0;
+  // Set by the first ping on a source: a sender too old to ping is never judged stale.
+  let pinged = false;
   let stopped = false;
 
   // Batched per key without cancelling in-flight fetches, so a burst of events refetches once.
@@ -33,23 +37,32 @@ function openChangeStream(
   };
 
   const connect = () => {
+    retryTimer = undefined;
+    pinged = false;
+    lastFrameAt = Date.now();
     const es = new EventSource(url);
     source = es;
     // Every open, the first included, and cancelling a fetch in flight: it may predate the subscription.
     es.onopen = () => {
       attempts = 0;
+      lastFrameAt = Date.now();
       clearInterval(downTimer);
       downTimer = undefined;
       onOpen();
     };
     for (const [event, keysFor] of Object.entries(listeners)) {
       es.addEventListener(event, (message: MessageEvent<string>) => {
+        lastFrameAt = Date.now();
         const keys = keysFor(message.data);
         if (keys.length === 0) return;
         for (const key of keys) pending.set(JSON.stringify(key), key);
         flushTimer ??= setTimeout(flush, FLUSH_MS);
       });
     }
+    es.addEventListener(STREAM_PING, () => {
+      pinged = true;
+      lastFrameAt = Date.now();
+    });
     es.onerror = () => {
       // CONNECTING means the browser retries by itself; CLOSED means an HTTP error made it give up.
       if (stopped || es.readyState !== EventSource.CLOSED) return;
@@ -60,9 +73,26 @@ function openChangeStream(
     };
   };
 
+  const stale = () => source?.readyState === EventSource.OPEN && pinged && Date.now() - lastFrameAt > STREAM_STALE_MS;
+  const reconnectNow = () => {
+    source?.close();
+    clearTimeout(retryTimer);
+    attempts = 0;
+    connect();
+  };
+  // A source the browser is already reconnecting is left to it; one waiting out a backoff or gone silent is reopened at once.
+  const stopWake = onStreamWake(() => {
+    if (!stopped && (stale() || source?.readyState === EventSource.CLOSED)) reconnectNow();
+  });
+  const watchdog = setInterval(() => {
+    if (!stopped && stale()) reconnectNow();
+  }, STREAM_CHECK_MS);
+
   connect();
   return () => {
     stopped = true;
+    stopWake();
+    clearInterval(watchdog);
     clearTimeout(flushTimer);
     clearTimeout(retryTimer);
     clearInterval(downTimer);

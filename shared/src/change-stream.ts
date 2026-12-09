@@ -1,8 +1,10 @@
+import { STREAM_PING, STREAM_RETRY_MS } from './api';
+
 const HEARTBEAT_MS = 15_000;
 // Counted in chunks: a reader this far behind is gone, and on reconnect the client refetches whatever it missed.
 const BACKLOG_LIMIT = 256;
 
-/** An SSE response that writes each `send` as a named event and a comment heartbeat between them; `subscribe` returns its unsubscribe. */
+/** An SSE response that writes each `send` as a named event and a `STREAM_PING` heartbeat between them; `subscribe` returns its unsubscribe. */
 export function changeStream(
   subscribe: (send: (event: string, data: unknown) => void) => () => void,
   signal: AbortSignal,
@@ -17,8 +19,9 @@ export function changeStream(
         controller.enqueue(encoder.encode(text));
         if ((controller.desiredSize ?? 0) < -BACKLOG_LIMIT) finish();
       };
-      const unsubscribe = subscribe((event, data) => write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
-      const heartbeat = setInterval(() => write(': keep-alive\n\n'), HEARTBEAT_MS);
+      const send = (event: string, data: unknown) => write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      const unsubscribe = subscribe(send);
+      const heartbeat = setInterval(() => send(STREAM_PING, {}), HEARTBEAT_MS);
       finish = () => {
         if (done) return;
         done = true;
@@ -37,7 +40,7 @@ export function changeStream(
       }
       signal.addEventListener('abort', finish, { once: true });
       // Written at once so a buffering proxy passes the headers on and the browser's `open` fires.
-      write(': open\n\n');
+      write(`retry: ${STREAM_RETRY_MS}\n\n`);
     },
     cancel() {
       finish();

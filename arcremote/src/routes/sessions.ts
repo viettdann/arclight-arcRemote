@@ -46,7 +46,7 @@ import {
 import { optimizeImage } from '../image-optimize';
 import type { LiveSession } from '../session/live-session';
 import { SessionError } from '../session/session-manager';
-import { eventStream } from '../session/sse';
+import { eventStream, eventStreamCursor } from '../session/sse';
 
 type Image = { mediaType: string; bytes: Uint8Array };
 
@@ -372,7 +372,7 @@ export function sessionRoutes(deps: AppDeps): Hono {
   app.get('/projects/:pid/sessions/:sid/events', async (c) => {
     const project = projectOf(c);
     const log = await manager.open(project.path, c.req.param('sid'));
-    return eventStream(log, c.req.header('last-event-id') ?? null, c.req.raw.signal);
+    return eventStream(log, eventStreamCursor(c.req.raw), c.req.raw.signal);
   });
 
   return app;

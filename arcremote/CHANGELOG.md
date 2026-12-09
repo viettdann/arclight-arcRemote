@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.6.0
+
+### Added
+
+- `GET /projects/:pid/sessions/:sid/events` takes a `lastEventId` query parameter and resumes from it like the `Last-Event-ID` header, so a client that reopens the stream itself gets only the events it missed instead of the whole log behind a `reset`. The header wins when both are sent.
+
+### Changed
+
+- `GET /events` and the session event stream send `retry: 1000`, so a browser reconnects a dropped stream after 1 second instead of its own default.
+- The idle heartbeat on both streams is a named `stream_ping` event (data `{}`) instead of a comment, so a client can tell a dead connection from an idle one. A resumed session stream sends its first bytes at once.
+
 ## 1.5.1
 
 ### Added

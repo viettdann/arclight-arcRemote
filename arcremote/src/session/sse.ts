@@ -1,3 +1,4 @@
+import { LAST_EVENT_ID_PARAM, STREAM_PING, STREAM_RETRY_MS } from '@arcremote/shared/api';
 import { formatEventId, type LogEvent, parseEventId } from '@arcremote/shared/events';
 import type { SessionLog } from './session-log';
 
@@ -7,6 +8,11 @@ const CHUNK_BYTES = 64 * 1024;
 
 function frame(epoch: string, event: LogEvent): string {
   return `id: ${formatEventId(epoch, event.seq)}\ndata: ${JSON.stringify(event)}\n\n`;
+}
+
+/** The client's cursor: the browser's own `Last-Event-ID` is newer than the query a reopened stream started from. */
+export function eventStreamCursor(req: Request): string | null {
+  return req.headers.get('last-event-id') || new URL(req.url).searchParams.get(LAST_EVENT_ID_PARAM) || null;
 }
 
 /** The session's event log as an SSE response: a replay from the client's cursor, then every event as it is appended. */
@@ -51,7 +57,8 @@ export function eventStream(log: SessionLog, lastEventId: string | null, signal:
   // The backlog is read from this snapshot on demand, so a large history never counts against the live queue.
   const backlog = log.since(resumes ? cursor.seq : 0);
   let backlogAt = 0;
-  let head = resumes ? '' : frame(log.epoch, { type: 'reset', seq: 0 });
+  // Never empty, so a resume with nothing new still sends a first byte and every proxy passes the headers on.
+  let head = `retry: ${STREAM_RETRY_MS}\n\n${resumes ? '' : frame(log.epoch, { type: 'reset', seq: 0 })}`;
 
   const flush = () => {
     if (done || controller === undefined) return;
@@ -73,7 +80,7 @@ export function eventStream(log: SessionLog, lastEventId: string | null, signal:
   const heartbeat = setInterval(() => {
     if (done || !starved || controller === undefined) return;
     starved = false;
-    controller.enqueue(encoder.encode(': keep-alive\n\n'));
+    controller.enqueue(encoder.encode(`event: ${STREAM_PING}\ndata: {}\n\n`));
   }, HEARTBEAT_MS);
 
   const body = new ReadableStream<Uint8Array>({
