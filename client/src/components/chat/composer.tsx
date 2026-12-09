@@ -532,7 +532,10 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
   };
   const modelKey = effortKeyOf(model);
   const knownDefaultEffort = effortMemory.defaults[modelKey];
-  const runningEffort = effort ?? knownDefaultEffort;
+  // A session or draft left on Default takes the level last picked on its model; a session gets it with its next message.
+  const rememberedEffort = effort === null ? effortForModel(effortMemory, modelKey, effortLevels) : null;
+  const shownEffort = effort ?? rememberedEffort;
+  const runningEffort = shownEffort ?? knownDefaultEffort;
   const rememberEffort = (update: (memory: typeof effortMemory) => typeof effortMemory) =>
     setEffortMemory((current) => {
       const next = update(current);
@@ -631,9 +634,16 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
         const created = await createSession(machineId, projectId, message, {
           permissionMode: mode,
           model: modelOverride?.value,
-          effort: effortOverride?.value ?? undefined,
+          effort: shownEffort ?? undefined,
         });
         return { created: created.sessionId };
+      }
+      if (rememberedEffort !== null) {
+        try {
+          await setEffort(machineId, projectId, sessionId, rememberedEffort);
+        } catch (error) {
+          failed('Could not change the effort')(error);
+        }
       }
       await sendMessage(machineId, projectId, sessionId, message, { force: outgoing.force, now: outgoing.now });
       return { created: null };
@@ -998,7 +1008,7 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
                       <DropdownMenuSeparator />
                       <EffortPicker
                         levels={effortLevels}
-                        effort={effort}
+                        effort={shownEffort}
                         knownDefault={knownDefaultEffort}
                         onPick={(next) => changeEffort.mutate(next)}
                       />
