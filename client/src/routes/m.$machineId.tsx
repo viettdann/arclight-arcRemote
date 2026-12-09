@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { createFileRoute, Link, Outlet } from '@tanstack/react-router';
 import { LoaderCircleIcon, RefreshCwIcon } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useState } from 'react';
 import { errorMessage, listMachines, qk } from '@/api';
 import { AppShell } from '@/components/app-shell';
 import { GitPanelProvider } from '@/components/git-panel';
@@ -20,10 +20,24 @@ function MachineLayout() {
   const machines = useQuery({ queryKey: qk.machines, queryFn: listMachines });
   const machine = machines.data?.find((entry) => entry.id === machineId);
   useSessionListEvents(machine?.online ? machineId : null);
+  // Once the machine was online on this page, a drop keeps the page mounted, so an open session resumes instead of replaying.
+  const [shownId, setShownId] = useState<string | null>(null);
+  const seenOnline = machine?.online || shownId === machineId ? machineId : null;
+  if (seenOnline !== shownId) setShownId(seenOnline);
 
   let body: ReactNode;
-  if (machine?.online) {
-    body = <Outlet />;
+  if (machine && (machine.online || shownId === machineId)) {
+    // One shape online and offline: `Outlet` stays at the same position, so React never remounts it.
+    body = (
+      <>
+        {machine.online ? null : (
+          <div className="shrink-0 border-b bg-muted px-3 py-1.5 text-center text-muted-foreground text-xs">
+            This machine went offline. Waiting for it to reconnect…
+          </div>
+        )}
+        <Outlet />
+      </>
+    );
   } else if (machine) {
     body = (
       <>
