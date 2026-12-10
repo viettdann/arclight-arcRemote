@@ -114,6 +114,8 @@ class InputQueue implements AsyncIterable<SDKUserMessage> {
 
 const CLOSE_WAIT_MS = 5_000;
 const INTERRUPT_WAIT_MS = 5_000;
+// How long a CLI sent SIGTERM while a request waits gets to exit before its stdin is ended instead.
+const SIGNAL_WAIT_MS = 2_000;
 // How long processes a session started get after a SIGTERM before SIGKILL.
 const STOP_GRACE_MS = 3_000;
 const MCP_CONNECT_WAIT_MS = 30_000;
@@ -179,6 +181,7 @@ export class LiveSession {
   private terminalCommands: string[] = [];
   private resolveClosed: () => void = () => {};
   private closeTimer: ReturnType<typeof setTimeout> | undefined;
+  private pid: number | undefined;
 
   constructor(options: LiveSessionOptions) {
     this.sessionId = options.sessionId;
@@ -196,7 +199,17 @@ export class LiveSession {
       this.resolveClosed = resolve;
     });
 
-    const queryOptions: Options = {
+    const queryOptions: Options & {
+      onProcessSpawned: (pid: number) => void;
+      onProcessExit: () => void;
+    } = {
+      // Not in the SDK's types (0.3.337): its local spawn reports the CLI's pid and exit through these.
+      onProcessSpawned: (pid) => {
+        this.pid = pid;
+      },
+      onProcessExit: () => {
+        this.pid = undefined;
+      },
       cwd: options.dir,
       ...(options.start === 'create' ? { sessionId: options.sessionId } : { resume: options.sessionId }),
       ...(options.claudeBin ? { pathToClaudeCodeExecutable: options.claudeBin } : {}),
@@ -431,16 +444,38 @@ export class LiveSession {
   /** Stops the process. A turn in flight is cut; the transcript on disk keeps what the CLI already wrote. */
   close(): Promise<void> {
     if (!this.exited && this.closeTimer === undefined) {
-      this.input.end();
       // `closed` should follow the end of the message stream; the timer covers a `Query` that never ends it.
       this.closeTimer = setTimeout(() => this.finish(undefined), CLOSE_WAIT_MS);
-      try {
-        this.query.close();
-      } catch (err) {
-        this.logLine(`arcremote-session: closing ${this.sessionId} failed: ${errorText(err)}`);
+      // A CLI whose stdin ends while a request waits records it as refused; a signal leaves it unanswered, so the next run asks again.
+      if (this.hasPendingRequest && this.signalProcess()) {
+        setTimeout(() => {
+          if (!this.exited) this.endProcess();
+        }, SIGNAL_WAIT_MS);
+      } else {
+        this.endProcess();
       }
     }
     return this.closed;
+  }
+
+  private endProcess(): void {
+    this.input.end();
+    try {
+      this.query.close();
+    } catch (err) {
+      this.logLine(`arcremote-session: closing ${this.sessionId} failed: ${errorText(err)}`);
+    }
+  }
+
+  private signalProcess(): boolean {
+    if (this.pid === undefined) return false;
+    try {
+      process.kill(this.pid, 'SIGTERM');
+      return true;
+    } catch (err) {
+      this.logLine(`arcremote-session: could not signal ${this.sessionId}: ${errorText(err)}`);
+      return false;
+    }
   }
 
   private assertLive(): void {
