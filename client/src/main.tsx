@@ -2,7 +2,10 @@ import { createRouter, RouterProvider } from '@tanstack/react-router';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
+import { watchTheme } from './lib/theme';
 import { routeTree } from './routeTree.gen';
+
+watchTheme();
 
 const router = createRouter({ routeTree });
 

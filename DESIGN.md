@@ -14,7 +14,7 @@
 
 ## Tokens
 - Source: `client/src/index.css` (`@theme inline` over CSS variables). Components use semantic tokens only.
-- Themes: light and dark, following `prefers-color-scheme`.
+- Themes: light and dark, set by the `dark` class on `<html>` (`client/src/lib/theme.ts`). Settings > Appearance picks System (follows `prefers-color-scheme`), Light or Dark, stored in `localStorage`.
 
 ## Decisions
 - Accent: none. The UI is neutral; `primary` (near-black, near-white in dark) marks the one primary action of a view and the current onboarding step.
