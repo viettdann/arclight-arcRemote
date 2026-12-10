@@ -169,6 +169,7 @@ export class SessionManager {
       getSessionMessages: this.readMessages,
       listSubagents: options.sdk?.listSubagents ?? sdkHistoryReaders.listSubagents,
       getSubagentMessages: options.sdk?.getSubagentMessages ?? sdkHistoryReaders.getSubagentMessages,
+      importSessionToStore: sdkHistoryReaders.importSessionToStore,
     };
   }
 

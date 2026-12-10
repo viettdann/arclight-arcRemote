@@ -277,6 +277,7 @@ test('an empty final thinking block is filled from its deltas and comes back thr
     getSessionMessages: async () => transcript,
     listSubagents: async () => [],
     getSubagentMessages: async () => [],
+    importSessionToStore: async () => {},
   };
 
   const history = await loadHistory(db, SID, '/project', read);
@@ -318,6 +319,7 @@ test('a session read back from disk keeps its subagents and how its tasks ended'
     getSessionMessages: async () => [call],
     listSubagents: async () => ['a1'],
     getSubagentMessages: async () => [inner('found', AGENT), inner('orphan', null)],
+    importSessionToStore: async () => {},
   };
 
   const history = await loadHistory(db, SID, '/project', read);

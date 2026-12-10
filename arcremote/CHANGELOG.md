@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.1
+
+### Fixed
+
+- A compacted session read back from disk, after arcremote or its Claude Code process restarts, shows its whole transcript with a marker at each compaction, instead of only what came after the last one. The subagents it ran before that compaction show under their calls again instead of filling the main thread.
+- A question or approval still waiting when its session is closed, as an update or restart of arcremote does, is left unanswered instead of being recorded as refused with an instruction to stop, so Claude asks again when the session continues. Claude Code is stopped with SIGTERM in that case; if it has not exited after 2 seconds, it is closed the old way.
+
 ## 1.6.0
 
 ### Added
