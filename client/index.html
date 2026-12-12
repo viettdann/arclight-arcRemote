@@ -9,10 +9,10 @@
     <script>
       // Mirrors applyTheme in src/lib/theme.ts; runs before first paint so a stored theme never flashes the other one.
       try {
-        var theme = localStorage.getItem('arcremote.theme');
+        const theme = localStorage.getItem('arcremote.theme');
         if (theme === 'dark' || (theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches))
           document.documentElement.classList.add('dark');
-      } catch (e) {}
+      } catch {}
     </script>
   </head>
   <body>
