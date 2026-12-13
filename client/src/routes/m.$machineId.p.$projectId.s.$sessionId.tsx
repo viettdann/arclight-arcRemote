@@ -8,6 +8,7 @@ import { taskEntries } from '@/components/chat/task-entries';
 import { TasksPanel } from '@/components/chat/tasks-panel';
 import { OpenTaskContext, type TaskSelection, TasksSheet, TasksSheetButton } from '@/components/chat/tasks-sheet';
 import { ChatNotFound, Transcript } from '@/components/chat/transcript';
+import { FilePanelButton } from '@/components/file-panel';
 import { GitPanelButton } from '@/components/git-panel';
 import { PageHeader } from '@/components/page-header';
 import { SessionActions } from '@/components/session-actions';
@@ -86,6 +87,7 @@ function SessionChat({ machineId, projectId, sessionId }: { machineId: string; p
                   }}
                 />
               ) : null}
+              <FilePanelButton projectId={projectId} />
               <GitPanelButton projectId={projectId} />
               {session ? (
                 <SessionActions

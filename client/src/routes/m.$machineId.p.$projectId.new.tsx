@@ -4,6 +4,7 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { ApiError, listSessions, qk } from '@/api';
 import { Composer } from '@/components/chat/composer';
 import { ChatNotFound, Transcript } from '@/components/chat/transcript';
+import { FilePanelButton } from '@/components/file-panel';
 import { GitPanelButton } from '@/components/git-panel';
 import { PageHeader } from '@/components/page-header';
 import { useProjectCommands } from '@/hooks/use-project-commands';
@@ -35,7 +36,14 @@ function NewSessionPage() {
     <div className="flex h-[calc(100dvh-var(--app-bar-height))] min-w-0 flex-col">
       <PageHeader
         title={projectMissing ? 'Not found' : 'New session'}
-        actions={projectMissing ? undefined : <GitPanelButton projectId={projectId} />}
+        actions={
+          projectMissing ? undefined : (
+            <>
+              <FilePanelButton projectId={projectId} />
+              <GitPanelButton projectId={projectId} />
+            </>
+          )
+        }
       />
       {projectMissing ? (
         <ChatNotFound

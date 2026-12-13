@@ -28,6 +28,8 @@ import {
   type PatchSessionRequest,
   type PermissionMode,
   type Project,
+  type ProjectFilesResponse,
+  type ProjectFileTextResponse,
   type QuestionAnswers,
   ROUTES,
   type SendMessageResponse,
@@ -136,6 +138,11 @@ export const qk = {
     ['machine', machineId, 'project', projectId, 'git', 'branches'] as const,
   gitCommitDetail: (machineId: string, projectId: string, hash: string) =>
     ['machine', machineId, 'project', projectId, 'git', 'commit', hash] as const,
+  files: (machineId: string, projectId: string) => ['machine', machineId, 'project', projectId, 'files'] as const,
+  fileDir: (machineId: string, projectId: string, path: string) =>
+    ['machine', machineId, 'project', projectId, 'files', 'dir', path] as const,
+  fileText: (machineId: string, projectId: string, path: string) =>
+    ['machine', machineId, 'project', projectId, 'files', 'text', path] as const,
 };
 
 /** Matches every project's `qk.sessions` on a machine, which share no prefix that excludes the project's other keys. */
@@ -285,3 +292,11 @@ export const gitPush = (m: string, pid: string, mode: GitPushMode) =>
   api<GitRemoteResponse>(machinePath(m, M.gitPush(pid)), { method: 'POST', body: { mode } });
 export const gitInit = (m: string, pid: string, body: GitInitRequest) =>
   api<GitInitResponse>(machinePath(m, M.gitInit(pid)), { method: 'POST', body });
+
+export const listProjectDir = (m: string, pid: string, path: string) =>
+  api<ProjectFilesResponse>(withQuery(machinePath(m, M.files(pid)), { path }));
+export const readProjectTextFile = (m: string, pid: string, path: string) =>
+  api<ProjectFileTextResponse>(withQuery(machinePath(m, M.fileText(pid)), { path }));
+/** For an `<img src>`: the machine serves only image types here. */
+export const projectFileRawUrl = (m: string, pid: string, path: string) =>
+  withQuery(machinePath(m, M.fileRaw(pid)), { path });

@@ -229,7 +229,7 @@ function inputSummary(name: string, input: unknown, displayPath: (path: string) 
   return '';
 }
 
-function HighlightedLines({ value, language }: { value: string; language: string }) {
+export function HighlightedLines({ value, language }: { value: string; language: string }) {
   const lines = useHighlightedCode(value, language);
   return lines.map((line, index) => <CodeBlockLine key={index}>{line}</CodeBlockLine>);
 }

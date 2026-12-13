@@ -4,6 +4,7 @@ import { LoaderCircleIcon, RefreshCwIcon } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { errorMessage, listMachines, qk } from '@/api';
 import { AppShell } from '@/components/app-shell';
+import { FilePanelProvider } from '@/components/file-panel';
 import { GitPanelProvider } from '@/components/git-panel';
 import { PageHeader } from '@/components/page-header';
 import { Button, buttonVariants } from '@/components/ui/button';
@@ -104,7 +105,9 @@ function MachineLayout() {
 
   return (
     <GitPanelProvider machineId={machineId}>
-      <AppShell machineId={machineId}>{body}</AppShell>
+      <FilePanelProvider machineId={machineId}>
+        <AppShell machineId={machineId}>{body}</AppShell>
+      </FilePanelProvider>
     </GitPanelProvider>
   );
 }
