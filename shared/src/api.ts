@@ -42,6 +42,9 @@ export const ROUTES = {
     gitPull: (pid: string) => `/projects/${seg(pid)}/git/pull`,
     gitPush: (pid: string) => `/projects/${seg(pid)}/git/push`,
     gitInit: (pid: string) => `/projects/${seg(pid)}/git/init`,
+    files: (pid: string) => `/projects/${seg(pid)}/files`,
+    fileText: (pid: string) => `/projects/${seg(pid)}/files/text`,
+    fileRaw: (pid: string) => `/projects/${seg(pid)}/files/raw`,
     sessions: (pid: string) => `/projects/${seg(pid)}/sessions`,
     session: (pid: string, sid: string) => `/projects/${seg(pid)}/sessions/${seg(sid)}`,
     fork: (pid: string, sid: string) => `/projects/${seg(pid)}/sessions/${seg(sid)}/fork`,
@@ -475,3 +478,33 @@ export type GitInitResponse = z.infer<typeof GitInitResponse>;
 export const GIT_ACTIONS_SINCE = '1.2.0';
 /** The arcremote version that commits the index as staged when a commit names no paths. */
 export const GIT_COMMIT_STAGED_SINCE = '1.4.0';
+
+/** The arcremote version that added the read-only file browser routes. */
+export const FILES_SINCE = '1.7.0';
+/** A folder listing stops here and reports `truncated`. */
+export const FILES_DIR_MAX_ENTRIES = 2000;
+/** A text file past this size is refused: every line becomes a DOM node in the viewer. */
+export const FILE_TEXT_MAX_BYTES = 512 * 1024;
+
+export const ProjectFileEntry = z.object({
+  name: z.string(),
+  /** A symlink takes its target's kind; one that is broken or leaves the project is `other`. */
+  kind: z.enum(['dir', 'file', 'other']),
+  size: z.number(),
+});
+export type ProjectFileEntry = z.infer<typeof ProjectFileEntry>;
+
+/** `path` is relative to the project folder, `''` for the folder itself; directories come first. */
+export const ProjectFilesResponse = z.object({
+  path: z.string(),
+  entries: z.array(ProjectFileEntry),
+  truncated: z.boolean(),
+});
+export type ProjectFilesResponse = z.infer<typeof ProjectFilesResponse>;
+
+export const ProjectFileTextResponse = z.object({
+  path: z.string(),
+  content: z.string(),
+  size: z.number(),
+});
+export type ProjectFileTextResponse = z.infer<typeof ProjectFileTextResponse>;

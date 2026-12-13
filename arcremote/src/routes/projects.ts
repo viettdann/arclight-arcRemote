@@ -34,6 +34,7 @@ import {
   gitStatus,
   gitUnstage,
 } from '../git';
+import { listProjectDir, openProjectImage, ProjectFileError, readProjectTextFile } from '../project-files';
 import { listProjectFiles, RipgrepUnavailableError } from '../ripgrep';
 import { resolveUserPath } from '../user-path';
 
@@ -89,6 +90,23 @@ export function projectRoutes(deps: AppDeps): Hono {
     if (!project) return projectNotFound(c);
     return c.json((await deps.manager.commands(project.path)) satisfies CommandsResponse);
   });
+
+  // Every file route resolves the project first, then answers a refused path with its own code.
+  const files = async (c: Context, run: (project: Project, path: string) => Promise<unknown>): Promise<Response> => {
+    const project = getProject(db, c.req.param('pid') ?? '');
+    if (!project) return projectNotFound(c);
+    try {
+      const result = await run(project, c.req.query('path') ?? '');
+      return result instanceof Response ? result : c.json(result);
+    } catch (error) {
+      if (!(error instanceof ProjectFileError)) throw error;
+      return c.json({ code: error.code, message: error.message }, error.status);
+    }
+  };
+
+  app.get('/projects/:pid/files', (c) => files(c, (p, path) => listProjectDir(p.path, path)));
+  app.get('/projects/:pid/files/text', (c) => files(c, (p, path) => readProjectTextFile(p.path, path)));
+  app.get('/projects/:pid/files/raw', (c) => files(c, (p, path) => openProjectImage(p.path, path)));
 
   // Every git route resolves the project first, then maps the two git failures onto their documented codes.
   const git = async <T>(c: Context, run: (project: Project) => Promise<T>): Promise<Response> => {

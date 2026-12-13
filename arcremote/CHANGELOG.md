@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.7.0
+
+### Added
+
+- Read-only file browsing inside an open folder. `GET /projects/:pid/files?path=` lists one folder, folders first, without `.git`, up to 2000 entries with `truncated` past that. `GET /projects/:pid/files/text?path=` returns a UTF-8 file up to 512 KB, refusing larger files with `file_too_large` and binary or non-UTF-8 ones with `binary_file`. `GET /projects/:pid/files/raw?path=` streams an image (png, jpg, gif, webp, avif, bmp, ico, svg) with its type set from the extension and refuses every other file with `unsupported_file`. Paths are relative to the folder; one that leaves it through `..` or a symlink is refused with `path_outside_project`.
+
 ## 1.6.1
 
 ### Fixed
