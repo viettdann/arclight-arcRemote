@@ -6,6 +6,7 @@ import {
   ARCREMOTE_VERSION_HEADER,
   type ArcremoteTarget,
   isArcremoteTarget,
+  isVersionAtLeast,
 } from '@arcremote/shared/release';
 import {
   CHUNK_MAX,
@@ -19,6 +20,7 @@ import {
   MACHINE_ID_RE,
   MACHINE_NAME_HEADER,
   MACHINE_NAME_MAX,
+  TUNNEL_CREDIT_SINCE,
   TunnelControl,
 } from '@arcremote/shared/tunnel';
 import { machineUnavailable } from '../machine-client';
@@ -64,6 +66,8 @@ interface Conn {
   nextId: number;
   streams: Map<number, Pending>;
   ping: ReturnType<typeof setInterval>;
+  /** Whether the machine keeps to a response `window`; one that does not is cancelled once its unread bytes pass the limit. */
+  flowControl: boolean;
 }
 
 interface Pending {
@@ -71,6 +75,10 @@ interface Pending {
   state: 'waiting' | 'streaming' | 'done';
   cancelled: boolean;
   sse: boolean;
+  /** Response body bytes received from the machine. */
+  received: number;
+  /** Response body bytes the machine has been allowed, the request's window included. */
+  granted: number;
   resolve: (res: Response) => void;
   reject: (err: unknown) => void;
   controller: ReadableStreamDefaultController<Uint8Array> | null;
@@ -111,6 +119,8 @@ export class TunnelRegistry {
   private readonly waitMs: number;
   private readonly pingMs: number;
   private readonly maxBufferBytes: number;
+  /** The most response body a flow-controlled machine may have unread on this server, per request. */
+  private readonly windowBytes: number;
   private readonly conns = new Map<string, Conn>();
   private readonly bySocket = new Map<Socket, Conn>();
   private readonly seen = new Map<string, Seen>();
@@ -138,6 +148,7 @@ export class TunnelRegistry {
     this.waitMs = opts.waitMs ?? 5000;
     this.pingMs = opts.pingMs ?? 20_000;
     this.maxBufferBytes = opts.maxBufferBytes ?? 8_388_608;
+    this.windowBytes = Math.max(CHUNK_MAX, Math.floor(this.maxBufferBytes / 2));
     this.websocket = {
       idleTimeout: 60,
       open: (ws) => this.onOpen(ws),
@@ -254,6 +265,8 @@ export class TunnelRegistry {
         state: 'waiting',
         cancelled: false,
         sse: false,
+        received: 0,
+        granted: this.windowBytes,
         resolve,
         reject,
         controller: null,
@@ -266,7 +279,8 @@ export class TunnelRegistry {
         p.detach = () => signal.removeEventListener('abort', onAbort);
       }
       conn.streams.set(id, p);
-      this.sendControl(conn, { t: 'req', id, method, path, headers });
+      const window = conn.flowControl ? this.windowBytes : undefined;
+      this.sendControl(conn, { t: 'req', id, method, path, headers, window });
       void this.pumpBody(conn, p, body);
     });
   }
@@ -349,6 +363,7 @@ export class TunnelRegistry {
       nextId: 0,
       streams: new Map(),
       ping: setInterval(() => this.sendControl(conn, { t: 'ping' }), this.pingMs),
+      flowControl: version !== null && isVersionAtLeast(version, TUNNEL_CREDIT_SINCE),
     };
     const previous = this.conns.get(machineId);
     this.conns.set(machineId, conn);
@@ -455,12 +470,20 @@ export class TunnelRegistry {
             start: (controller) => {
               p.controller = controller;
             },
+            // Called as the reader takes chunks: credit tops the machine back up to a full window of unread bytes, in batches.
+            pull: (controller) => {
+              if (p.state !== 'streaming' || !conn.flowControl || p.sse) return;
+              const consumed = p.received - (this.windowBytes - (controller.desiredSize ?? 0));
+              const bytes = consumed + this.windowBytes - p.granted;
+              if (bytes < this.windowBytes / 4) return;
+              p.granted += bytes;
+              this.sendControl(conn, { t: 'credit', id: p.id, bytes });
+            },
             cancel: () => {
               this.finish(conn, p, true);
             },
           },
-          // desiredSize goes negative once the unread bytes pass the limit.
-          new ByteLengthQueuingStrategy({ highWaterMark: this.maxBufferBytes }),
+          new ByteLengthQueuingStrategy({ highWaterMark: this.windowBytes }),
         );
         res = new Response(body, { status: msg.status, headers: msg.headers });
       }
@@ -489,7 +512,9 @@ export class TunnelRegistry {
     }
     // Copy: the frame buffer is not ours to keep after this handler returns.
     p.controller.enqueue(chunk.bytes.slice());
-    if ((p.controller.desiredSize ?? 0) < 0)
+    p.received += chunk.bytes.byteLength;
+    // Reached only by a machine without flow control, or an event stream, which is cancelled so the browser reconnects with Last-Event-ID.
+    if (this.windowBytes - (p.controller.desiredSize ?? 0) > this.maxBufferBytes)
       this.cancel(conn, p, new Error(`server-tunnel: machine response exceeded ${this.maxBufferBytes} unread bytes`));
   }
 

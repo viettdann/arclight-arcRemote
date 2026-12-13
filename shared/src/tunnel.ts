@@ -2,6 +2,8 @@ import { z } from 'zod';
 
 export const TUNNEL_PATH = '/arcremote/tunnel';
 export const CHUNK_MAX = 65536;
+/** The first arcremote that sends a response body only within the `window` of its `req`, topped up by `credit`; older ones log `credit` as malformed. */
+export const TUNNEL_CREDIT_SINCE = '1.7.1';
 
 export const CLOSE_REPLACED = 4000;
 /** The machine or its key was deleted. */
@@ -51,6 +53,8 @@ export const TunnelControl = z.discriminatedUnion('t', [
     method: z.string(),
     path: z.string(),
     headers: z.array(z.tuple([z.string(), z.string()])),
+    /** Response body bytes the machine may send before a `credit`; absent, or for an event stream, it sends freely. */
+    window: z.number().int().positive().optional(),
   }),
   z.object({ t: z.literal('end'), id: StreamId }),
   z.object({ t: z.literal('cancel'), id: StreamId }),
@@ -63,6 +67,8 @@ export const TunnelControl = z.discriminatedUnion('t', [
   }),
   z.object({ t: z.literal('error'), id: StreamId, message: z.string() }),
   z.object({ t: z.literal('pong') }),
+  /** More response body bytes the machine may send, granted as the browser reads what it already has. */
+  z.object({ t: z.literal('credit'), id: StreamId, bytes: z.number().int().positive() }),
 ]);
 export type TunnelControl = z.infer<typeof TunnelControl>;
 

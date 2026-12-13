@@ -14,14 +14,14 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-function startServer() {
+function startServer(opts: { maxBufferBytes?: number } = {}) {
   const db = openDb(':memory:');
-  const registry = new TunnelRegistry(authorizeTunnel(db));
+  const registry = new TunnelRegistry(authorizeTunnel(db), opts);
   const app = createApp({ db, registry, catalog: new ReleaseCatalog(undefined), publicUrl: 'http://localhost' });
   const server = Bun.serve({ port: 0, hostname: '127.0.0.1', ...serveOptions(registry, (req) => app.fetch(req)) });
   cleanups.push(() => server.stop(true));
   const origin = `http://127.0.0.1:${server.port}`;
-  return { db, origin, key: createApiKey(db, 'test') };
+  return { db, registry, origin, key: createApiKey(db, 'test') };
 }
 
 async function connectMachine(
@@ -75,6 +75,25 @@ test('a streamed request body and a streamed response cross the tunnel intact', 
   const received = new Uint8Array(await res.arrayBuffer());
   expect(received.length).toBe(payload.length);
   expect(Buffer.compare(received, payload)).toBe(0);
+});
+
+test('a response whose reader stalls holds the machine to its window instead of failing', async () => {
+  const { registry, origin, key } = startServer();
+  // Twice the default unread limit, so a machine sending freely overflows it during the stall.
+  const payload = new Uint8Array(16 * 1024 * 1024);
+  for (let i = 0; i < payload.length; i++) payload[i] = (i * 7) % 253;
+  await connectMachine(origin, key.key, () => new Response(payload));
+
+  const res = await registry.send(MACHINE_ID, '/download', {});
+  const reader = res.body!.getReader();
+  const received: Uint8Array[] = [];
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    received.push(value);
+    if (received.length === 1) await Bun.sleep(500);
+  }
+  expect(Buffer.compare(Buffer.concat(received), payload)).toBe(0);
 });
 
 test('closing the socket mid-SSE ends the response stream without an error', async () => {

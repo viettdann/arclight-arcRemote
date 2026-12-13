@@ -66,6 +66,8 @@ interface Inflight {
   reader: { cancel(): Promise<void> } | null;
   requestEnded: boolean;
   responseEnded: boolean;
+  /** Response body bytes the server still accepts; null sends freely, as to a server without flow control. */
+  credit: number | null;
 }
 
 export class TunnelClient {
@@ -291,6 +293,12 @@ export class TunnelClient {
         this.abort(entry);
         return;
       }
+      case 'credit': {
+        // A credit can cross a response that just ended; there is nothing left to send.
+        const entry = this.inflight.get(msg.id);
+        if (entry && entry.credit !== null) entry.credit += msg.bytes;
+        return;
+      }
       default:
         this.log(`tunnel: dropped unexpected control message ${msg.t}`);
     }
@@ -330,6 +338,7 @@ export class TunnelClient {
       reader: null,
       requestEnded: false,
       responseEnded: false,
+      credit: msg.window ?? null,
     };
     const body = hasBody
       ? new ReadableStream<Uint8Array>({
@@ -365,6 +374,8 @@ export class TunnelClient {
         return;
       }
       this.sendControl(ws, { t: 'res', id, status: res.status, headers: [...res.headers] });
+      // The server never holds an event stream back, so neither does this side.
+      if (res.headers.get('content-type')?.startsWith('text/event-stream')) entry.credit = null;
       if (res.body) {
         const reader = res.body.getReader();
         entry.reader = reader;
@@ -372,10 +383,17 @@ export class TunnelClient {
           const { done, value } = await reader.read();
           if (done || signal.aborted) break;
           for (let off = 0; off < value.byteLength; off += CHUNK_MAX) {
-            while (ws.bufferedAmount > SEND_HIGH_WATER_BYTES && ws.readyState === WebSocket.OPEN && !signal.aborted)
+            const piece = value.subarray(off, off + CHUNK_MAX);
+            while (
+              (ws.bufferedAmount > SEND_HIGH_WATER_BYTES ||
+                (entry.credit !== null && entry.credit < piece.byteLength)) &&
+              ws.readyState === WebSocket.OPEN &&
+              !signal.aborted
+            )
               await Bun.sleep(BACKPRESSURE_POLL_MS);
             if (signal.aborted || ws.readyState !== WebSocket.OPEN) return;
-            ws.send(encodeChunk(id, value.subarray(off, off + CHUNK_MAX)));
+            if (entry.credit !== null) entry.credit -= piece.byteLength;
+            ws.send(encodeChunk(id, piece));
           }
         }
       }
