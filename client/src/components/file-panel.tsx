@@ -1,10 +1,11 @@
-import { FILE_TEXT_MAX_BYTES, FILES_SINCE, type ProjectFileEntry } from '@arcremote/shared/api';
+import { FILE_TEXT_MAX_BYTES, FILES_DOWNLOAD_SINCE, FILES_SINCE, type ProjectFileEntry } from '@arcremote/shared/api';
 import { isVersionAtLeast } from '@arcremote/shared/release';
 import { useIsFetching, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeftIcon,
   ChevronRightIcon,
   CodeIcon,
+  DownloadIcon,
   EyeIcon,
   FileIcon,
   FileImageIcon,
@@ -22,6 +23,7 @@ import { createContext, type ReactNode, useCallback, useContext, useLayoutEffect
 import { type Components, defaultRehypePlugins, Streamdown } from 'streamdown';
 import {
   ApiError,
+  downloadProjectPath,
   errorMessage,
   listMachines,
   listProjectDir,
@@ -35,10 +37,13 @@ import { Button } from '@/components/ui/button';
 import { CodeBlock, CodeBlockContent } from '@/components/ui/code-block';
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
+import { toast } from '@/components/ui/toast';
 import { cn } from '@/lib/utils';
 
 const ROW_CLASS =
   'flex min-h-10 w-full min-w-0 items-center gap-2 rounded-md pr-2 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-8';
+const ROW_ACTION_CLASS = 'size-10 shrink-0 text-muted-foreground md:size-8';
+const TOOLBAR_BUTTON_CLASS = 'size-10 shrink-0 md:size-8';
 // Shiki tokenizes on the main thread; past this a file shows as plain text so opening it stays quick.
 const HIGHLIGHT_MAX_CHARS = 100_000;
 
@@ -191,6 +196,7 @@ function FilePanel({
   const version = machines.data?.find((machine) => machine.id === machineId)?.version;
   // An unknown version (an offline machine) is tried anyway, so the tree shows the real error with a retry.
   const outdated = version != null && !isVersionAtLeast(version, FILES_SINCE);
+  const downloadable = version == null || isVersionAtLeast(version, FILES_DOWNLOAD_SINCE);
   const projects = useQuery({ queryKey: qk.projects(machineId), queryFn: () => listProjects(machineId) });
   const project = projects.data?.find((entry) => entry.id === projectId);
 
@@ -241,7 +247,18 @@ function FilePanel({
           <>
             <div className="flex shrink-0 items-center gap-1 border-b px-2 py-1">
               {openPath === null ? (
-                <span className="min-w-0 flex-1 px-2 text-muted-foreground text-xs">Tap a file to view it</span>
+                <>
+                  <span className="min-w-0 flex-1 px-2 text-muted-foreground text-xs">Tap a file to view it</span>
+                  {downloadable ? (
+                    <DownloadButton
+                      machineId={machineId}
+                      projectId={projectId}
+                      path=""
+                      title="Download this folder as a zip, without .git and node_modules"
+                      className={TOOLBAR_BUTTON_CLASS}
+                    />
+                  ) : null}
+                </>
               ) : (
                 <>
                   <Button
@@ -276,6 +293,15 @@ function FilePanel({
                       <WrapTextIcon />
                     </Button>
                   ) : null}
+                  {downloadable ? (
+                    <DownloadButton
+                      machineId={machineId}
+                      projectId={projectId}
+                      path={openPath}
+                      title="Download this file"
+                      className={TOOLBAR_BUTTON_CLASS}
+                    />
+                  ) : null}
                 </>
               )}
               <Button
@@ -307,6 +333,7 @@ function FilePanel({
                 path=""
                 depth={0}
                 enabled={open}
+                downloadable={downloadable}
                 expanded={expanded}
                 selected={openPath}
                 onToggle={toggle}
@@ -323,6 +350,7 @@ function FilePanel({
                 showSource={showSource}
                 wrap={wrap}
                 revision={revision}
+                downloadable={downloadable}
                 onOpenFile={openFile}
                 onBack={() => setOpenPath(null)}
               />
@@ -353,6 +381,7 @@ function DirRows({
   path,
   depth,
   enabled,
+  downloadable,
   expanded,
   selected,
   onToggle,
@@ -363,6 +392,7 @@ function DirRows({
   path: string;
   depth: number;
   enabled: boolean;
+  downloadable: boolean;
   expanded: ReadonlySet<string>;
   selected: string | null;
   onToggle: (path: string) => void;
@@ -402,22 +432,33 @@ function DirRows({
           const isOpen = expanded.has(entryPath);
           return (
             <li key={entry.name} className="min-w-0">
-              <button
-                type="button"
-                className={cn(ROW_CLASS, 'hover:bg-muted')}
-                style={indent(depth)}
-                onClick={() => onToggle(entryPath)}
-              >
-                <ChevronRightIcon
-                  className={cn('size-4 shrink-0 text-muted-foreground transition-transform', isOpen && 'rotate-90')}
-                />
-                {isOpen ? (
-                  <FolderOpenIcon className="size-4 shrink-0 text-muted-foreground" />
-                ) : (
-                  <FolderIcon className="size-4 shrink-0 text-muted-foreground" />
-                )}
-                <span className="min-w-0 flex-1 wrap-anywhere">{entry.name}</span>
-              </button>
+              <div className="group flex min-w-0 items-center rounded-md hover:bg-muted">
+                <button type="button" className={ROW_CLASS} style={indent(depth)} onClick={() => onToggle(entryPath)}>
+                  <ChevronRightIcon
+                    className={cn('size-4 shrink-0 text-muted-foreground transition-transform', isOpen && 'rotate-90')}
+                  />
+                  {isOpen ? (
+                    <FolderOpenIcon className="size-4 shrink-0 text-muted-foreground" />
+                  ) : (
+                    <FolderIcon className="size-4 shrink-0 text-muted-foreground" />
+                  )}
+                  <span className="min-w-0 flex-1 wrap-anywhere">{entry.name}</span>
+                </button>
+                {downloadable ? (
+                  <DownloadButton
+                    machineId={machineId}
+                    projectId={projectId}
+                    path={entryPath}
+                    title={
+                      entryPath.split('/').includes('node_modules')
+                        ? 'Download as a zip'
+                        : 'Download as a zip, without node_modules'
+                    }
+                    className={ROW_ACTION_CLASS}
+                    revealOnHover
+                  />
+                ) : null}
+              </div>
               {isOpen ? (
                 <DirRows
                   machineId={machineId}
@@ -425,6 +466,7 @@ function DirRows({
                   path={entryPath}
                   depth={depth + 1}
                   enabled={enabled}
+                  downloadable={downloadable}
                   expanded={expanded}
                   selected={selected}
                   onToggle={onToggle}
@@ -441,6 +483,18 @@ function DirRows({
               depth={depth}
               selected={selected === entryPath}
               onOpen={() => onOpenFile(entryPath)}
+              download={
+                downloadable && entry.kind === 'file' ? (
+                  <DownloadButton
+                    machineId={machineId}
+                    projectId={projectId}
+                    path={entryPath}
+                    title="Download"
+                    className={ROW_ACTION_CLASS}
+                    revealOnHover
+                  />
+                ) : null
+              }
             />
           </li>
         );
@@ -459,11 +513,13 @@ function FileRow({
   depth,
   selected,
   onOpen,
+  download,
 }: {
   entry: ProjectFileEntry;
   depth: number;
   selected: boolean;
   onOpen: () => void;
+  download: ReactNode;
 }) {
   // The chevron's width, so a file's icon lines up with its sibling folders' icons.
   const content = (
@@ -492,14 +548,62 @@ function FileRow({
     );
   }
   return (
-    <button
-      type="button"
-      className={cn(ROW_CLASS, selected ? 'bg-muted' : 'hover:bg-muted')}
-      style={indent(depth)}
-      onClick={onOpen}
+    <div className={cn('group flex min-w-0 items-center rounded-md', selected ? 'bg-muted' : 'hover:bg-muted')}>
+      <button type="button" className={ROW_CLASS} style={indent(depth)} onClick={onOpen}>
+        {content}
+      </button>
+      {download}
+    </div>
+  );
+}
+
+function DownloadButton({
+  machineId,
+  projectId,
+  path,
+  title,
+  className,
+  revealOnHover = false,
+  children,
+}: {
+  machineId: string;
+  projectId: string;
+  path: string;
+  title: string;
+  className?: string;
+  /** For a tree row: hidden until the row is hovered where there is a mouse, and while it runs. */
+  revealOnHover?: boolean;
+  /** A label turns the icon button into an outlined one. */
+  children?: ReactNode;
+}) {
+  const [pending, setPending] = useState(false);
+  const start = async () => {
+    setPending(true);
+    try {
+      await downloadProjectPath(machineId, projectId, path);
+    } catch (error) {
+      toast.add({ type: 'error', title: 'Download failed', description: errorMessage(error) });
+    } finally {
+      setPending(false);
+    }
+  };
+  return (
+    <Button
+      variant={children ? 'outline' : 'ghost'}
+      size={children ? 'default' : 'icon'}
+      className={cn(
+        className,
+        revealOnHover &&
+          !pending &&
+          'opacity-0 focus-visible:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100',
+      )}
+      title={title}
+      disabled={pending}
+      onClick={() => void start()}
     >
-      {content}
-    </button>
+      {pending ? <LoaderCircleIcon className="animate-spin" /> : <DownloadIcon />}
+      {children}
+    </Button>
   );
 }
 
@@ -519,6 +623,7 @@ function FileView({
   showSource,
   wrap,
   revision,
+  downloadable,
   onOpenFile,
   onBack,
 }: {
@@ -529,6 +634,7 @@ function FileView({
   showSource: boolean;
   wrap: boolean;
   revision: number;
+  downloadable: boolean;
   onOpenFile: (path: string) => void;
   onBack: () => void;
 }) {
@@ -543,6 +649,7 @@ function FileView({
       path={path}
       markdown={kind === 'markdown' && !showSource}
       wrap={wrap}
+      downloadable={downloadable}
       onOpenFile={onOpenFile}
       onBack={onBack}
     />
@@ -579,6 +686,7 @@ function TextView({
   path,
   markdown,
   wrap,
+  downloadable,
   onOpenFile,
   onBack,
 }: {
@@ -587,6 +695,7 @@ function TextView({
   path: string;
   markdown: boolean;
   wrap: boolean;
+  downloadable: boolean;
   onOpenFile: (path: string) => void;
   onBack: () => void;
 }) {
@@ -618,9 +727,22 @@ function TextView({
                   ? 'This is a folder. Open it from the file list.'
                   : 'This file does not exist.'}
           </p>
-          <Button variant="outline" className="h-10 md:h-8" onClick={onBack}>
-            Back to the files
-          </Button>
+          <div className="flex flex-wrap justify-center gap-2">
+            {downloadable && (code === 'file_too_large' || code === 'binary_file') ? (
+              <DownloadButton
+                machineId={machineId}
+                projectId={projectId}
+                path={path}
+                title="Download this file"
+                className="h-10 md:h-8"
+              >
+                Download
+              </DownloadButton>
+            ) : null}
+            <Button variant="outline" className="h-10 md:h-8" onClick={onBack}>
+              Back to the files
+            </Button>
+          </div>
         </FileMessage>
       );
     }

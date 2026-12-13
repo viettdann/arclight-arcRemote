@@ -1,9 +1,10 @@
 import { afterEach, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FILE_TEXT_MAX_BYTES, FILES_DIR_MAX_ENTRIES } from '@arcremote/shared/api';
+import { FILE_TEXT_MAX_BYTES, FILES_DIR_MAX_ENTRIES, FILES_ZIP_MAX_BYTES } from '@arcremote/shared/api';
 import {
+  downloadProjectPath,
   listProjectDir,
   openProjectImage,
   ProjectFileError,
@@ -103,4 +104,60 @@ test('raw bytes are served only for image extensions, with the type set from the
   const res = await openProjectImage(project, 'logo.svg');
   expect(res.headers.get('content-type')).toBe('image/svg+xml');
   expect(await res.text()).toContain('<svg');
+});
+
+/** Extracts with the system's unzip, so the archive is checked by a reader this code did not write. */
+async function unzipped(res: Response): Promise<{ dir: string; names: string[] }> {
+  const dir = mkdtempSync(join(tmpdir(), 'arcremote-unzip-'));
+  dirs.push(dir);
+  const archive = join(dir, 'out.zip');
+  await Bun.write(archive, res);
+  const test = Bun.spawnSync(['unzip', '-tq', archive]);
+  expect(test.stderr.toString()).toBe('');
+  expect(test.exitCode).toBe(0);
+  const list = Bun.spawnSync(['unzip', '-Z1', archive]);
+  Bun.spawnSync(['unzip', '-q', archive, '-d', join(dir, 'x')]);
+  return { dir: join(dir, 'x'), names: list.stdout.toString().trim().split('\n').sort() };
+}
+
+test('a folder downloads as a zip that extracts to its files, without .git, node_modules or links out', async () => {
+  const { project, outside } = fixture();
+  mkdirSync(join(project, '.git'));
+  writeFileSync(join(project, '.git', 'HEAD'), 'ref');
+  mkdirSync(join(project, 'node_modules', 'dep', 'node_modules', 'inner'), { recursive: true });
+  writeFileSync(join(project, 'node_modules', 'dep', 'node_modules', 'inner', 'i.js'), 'i');
+  mkdirSync(join(project, 'empty'));
+  writeFileSync(join(project, 'src', 'tiếng việt.md'), '# xin chào\n'.repeat(1000));
+  symlinkSync(join(outside, 'secret.txt'), join(project, 'src', 'leak.txt'));
+  symlinkSync(outside, join(project, 'leakdir'));
+
+  const res = await downloadProjectPath(project, '');
+  expect(res.headers.get('content-disposition')).toBe(
+    `attachment; filename="project.zip"; filename*=UTF-8''project.zip`,
+  );
+  const { dir, names } = await unzipped(res);
+  expect(names).toEqual(['empty/', 'src/', 'src/a.ts', 'src/tiếng việt.md']);
+  expect(readFileSync(join(dir, 'src', 'tiếng việt.md'), 'utf8')).toBe('# xin chào\n'.repeat(1000));
+
+  // Asked for by name, node_modules keeps the nested node_modules its packages need.
+  const deps = await unzipped(await downloadProjectPath(project, 'node_modules'));
+  expect(deps.names).toContain('dep/node_modules/inner/i.js');
+});
+
+test('a folder past the zip size cap is refused before any byte streams', async () => {
+  const { project } = fixture();
+  // Sparse: the size counts toward the cap without filling the disk.
+  writeFileSync(join(project, 'src', 'huge.bin'), '');
+  truncateSync(join(project, 'src', 'huge.bin'), FILES_ZIP_MAX_BYTES + 1);
+  expect(await codeOf(downloadProjectPath(project, 'src'))).toBe('folder_too_large');
+});
+
+test('a file downloads as an attachment under its own name, never a link out', async () => {
+  const { project, outside } = fixture();
+  symlinkSync(join(outside, 'secret.txt'), join(project, 'leak.txt'));
+  expect(await codeOf(downloadProjectPath(project, 'leak.txt'))).toBe('path_outside_project');
+  const res = await downloadProjectPath(project, 'src/a.ts');
+  expect(res.headers.get('content-type')).toBe('application/octet-stream');
+  expect(res.headers.get('content-disposition')).toBe(`attachment; filename="a.ts"; filename*=UTF-8''a.ts`);
+  expect(await res.text()).toBe('export const a = 1;\n');
 });

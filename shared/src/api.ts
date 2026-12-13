@@ -45,6 +45,7 @@ export const ROUTES = {
     files: (pid: string) => `/projects/${seg(pid)}/files`,
     fileText: (pid: string) => `/projects/${seg(pid)}/files/text`,
     fileRaw: (pid: string) => `/projects/${seg(pid)}/files/raw`,
+    fileDownload: (pid: string) => `/projects/${seg(pid)}/files/download`,
     sessions: (pid: string) => `/projects/${seg(pid)}/sessions`,
     session: (pid: string, sid: string) => `/projects/${seg(pid)}/sessions/${seg(sid)}`,
     fork: (pid: string, sid: string) => `/projects/${seg(pid)}/sessions/${seg(sid)}/fork`,
@@ -485,6 +486,12 @@ export const FILES_SINCE = '1.7.0';
 export const FILES_DIR_MAX_ENTRIES = 2000;
 /** A text file past this size is refused: every line becomes a DOM node in the viewer. */
 export const FILE_TEXT_MAX_BYTES = 512 * 1024;
+/** The arcremote version that added `files/download`: a file as is, a folder as a zip. */
+export const FILES_DOWNLOAD_SINCE = '1.7.1';
+/** A folder zip holding more files and folders than this is refused; it stays under zip's 65,535-entry limit. */
+export const FILES_ZIP_MAX_ENTRIES = 50_000;
+/** A folder zip whose files add up past this is refused; it keeps every offset under zip's 4 GiB limit. */
+export const FILES_ZIP_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 
 export const ProjectFileEntry = z.object({
   name: z.string(),

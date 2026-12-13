@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.7.1
+
+### Added
+
+- `GET /projects/:pid/files/download?path=` saves a file as is, or a folder as a zip streamed while it is read, both with `Content-Disposition: attachment`. A folder zip leaves out `.git` and `node_modules` (a `node_modules` asked for by path keeps its nested ones), skips symlinked folders and links out of the project, and is refused with `folder_too_large` past 50,000 entries or 2 GiB of files, before any byte is sent. An unreadable file inside refuses the whole folder with `permission_denied`.
+
+### Fixed
+
+- A response the browser reads slower than the machine sends it, such as a large download on a slow connection, no longer gets cut off once 8 MB sat unread on the server. When a tunnel `req` carries `window`, arcremote sends at most that many body bytes ahead of the server's `credit` messages, which grant more as the browser reads. An event stream is exempt.
+
 ## 1.7.0
 
 ### Added

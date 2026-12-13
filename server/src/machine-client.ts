@@ -8,7 +8,13 @@ const FORWARDED_REQUEST_HEADERS = [
   'user-agent',
 ];
 
-const FORWARDED_RESPONSE_HEADERS = ['cache-control', 'content-length', 'content-type', 'x-accel-buffering'];
+const FORWARDED_RESPONSE_HEADERS = [
+  'cache-control',
+  'content-disposition',
+  'content-length',
+  'content-type',
+  'x-accel-buffering',
+];
 
 export type MachineSend = (path: string, init: RequestInit & { duplex?: 'half' }) => Promise<Response>;
 

@@ -34,7 +34,13 @@ import {
   gitStatus,
   gitUnstage,
 } from '../git';
-import { listProjectDir, openProjectImage, ProjectFileError, readProjectTextFile } from '../project-files';
+import {
+  downloadProjectPath,
+  listProjectDir,
+  openProjectImage,
+  ProjectFileError,
+  readProjectTextFile,
+} from '../project-files';
 import { listProjectFiles, RipgrepUnavailableError } from '../ripgrep';
 import { resolveUserPath } from '../user-path';
 
@@ -107,6 +113,7 @@ export function projectRoutes(deps: AppDeps): Hono {
   app.get('/projects/:pid/files', (c) => files(c, (p, path) => listProjectDir(p.path, path)));
   app.get('/projects/:pid/files/text', (c) => files(c, (p, path) => readProjectTextFile(p.path, path)));
   app.get('/projects/:pid/files/raw', (c) => files(c, (p, path) => openProjectImage(p.path, path)));
+  app.get('/projects/:pid/files/download', (c) => files(c, (p, path) => downloadProjectPath(p.path, path)));
 
   // Every git route resolves the project first, then maps the two git failures onto their documented codes.
   const git = async <T>(c: Context, run: (project: Project) => Promise<T>): Promise<Response> => {

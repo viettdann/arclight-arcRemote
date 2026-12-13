@@ -79,7 +79,7 @@ export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
     res = await fetch(path, { method: init.method ?? 'GET', headers, body, signal: init.signal });
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error;
-    throw new ApiError('network_error', 'Could not reach the server. Check your connection.', 0);
+    throw networkError();
   }
   const text = await res.text();
   let json: unknown;
@@ -88,15 +88,22 @@ export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
   } catch {
     json = undefined;
   }
-  if (!res.ok) {
-    const error = (json ?? {}) as { code?: unknown; message?: unknown };
-    throw new ApiError(
-      typeof error.code === 'string' ? error.code : 'http_error',
-      typeof error.message === 'string' ? error.message : `The request failed (${res.status}).`,
-      res.status,
-    );
-  }
+  if (!res.ok) throw apiErrorOf(json, res.status);
   return json as T;
+}
+
+function networkError(): ApiError {
+  return new ApiError('network_error', 'Could not reach the server. Check your connection.', 0);
+}
+
+/** The `{ code, message }` body of a refused request, with a generic stand-in for whatever else came back. */
+function apiErrorOf(json: unknown, status: number): ApiError {
+  const error = (json ?? {}) as { code?: unknown; message?: unknown };
+  return new ApiError(
+    typeof error.code === 'string' ? error.code : 'http_error',
+    typeof error.message === 'string' ? error.message : `The request failed (${status}).`,
+    status,
+  );
 }
 
 /** The browser-side URL of a path on a machine's own API. */
@@ -300,3 +307,25 @@ export const readProjectTextFile = (m: string, pid: string, path: string) =>
 /** For an `<img src>`: the machine serves only image types here. */
 export const projectFileRawUrl = (m: string, pid: string, path: string) =>
   withQuery(machinePath(m, M.fileRaw(pid)), { path });
+
+/** Saves a file, or a folder as a zip, through the browser's own downloads so nothing sits in memory; a first request turns a refusal into an ApiError instead of a failed download. */
+export async function downloadProjectPath(m: string, pid: string, path: string): Promise<void> {
+  const url = withQuery(machinePath(m, M.fileDownload(pid)), { path });
+  const probe = new AbortController();
+  let res: Response;
+  try {
+    res = await fetch(url, { headers: { accept: 'application/json' }, signal: probe.signal });
+  } catch {
+    throw networkError();
+  }
+  if (!res.ok) throw apiErrorOf(await res.json().catch(() => undefined), res.status);
+  // Only the status was wanted: the browser fetches the bytes again, straight to disk.
+  probe.abort();
+  const link = document.createElement('a');
+  link.href = url;
+  // Empty, so the name comes from Content-Disposition.
+  link.download = '';
+  document.body.append(link);
+  link.click();
+  link.remove();
+}
