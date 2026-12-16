@@ -42,10 +42,7 @@ function withCompaction(message: SessionMessage, boundary: SessionStoreEntry): S
   } as SessionMessage;
 }
 
-/** The main thread across every compaction: the reader starts at the last boundary, so each earlier stretch is read from the entries written before its boundary. */
-async function loadMainThread(sessionId: string, dir: string, read: HistoryReaders): Promise<SessionMessage[]> {
-  let thread = await read.getSessionMessages(sessionId, { dir, includeSystemMessages: true });
-  if (thread[0]?.type !== 'system') return thread;
+async function readEntries(sessionId: string, dir: string, read: HistoryReaders): Promise<SessionStoreEntry[]> {
   const entries: SessionStoreEntry[] = [];
   const collect: SessionStore = {
     append: async (key, batch) => {
@@ -54,32 +51,83 @@ async function loadMainThread(sessionId: string, dir: string, read: HistoryReade
     load: async () => null,
   };
   await read.importSessionToStore(sessionId, collect, { dir });
-  const positions = new Map<unknown, number>(entries.map((entry, i) => [entry.uuid, i]));
-  for (;;) {
-    const head = thread[0];
-    const boundary = head === undefined ? undefined : entries[positions.get(head.uuid) ?? -1];
-    if (head === undefined || !isCompactBoundary(boundary)) return thread;
-    thread = [withCompaction(head, boundary), ...thread.slice(1)];
+  return entries;
+}
+
+class MainThread {
+  private readonly positions: Map<unknown, number>;
+
+  constructor(
+    private readonly sessionId: string,
+    private readonly dir: string,
+    private readonly read: HistoryReaders,
+    private readonly entries: SessionStoreEntry[],
+  ) {
+    this.positions = new Map(entries.map((entry, i) => [entry.uuid, i]));
+  }
+
+  boundaryOf(message: SessionMessage | undefined): SessionStoreEntry | undefined {
+    const entry = message === undefined ? undefined : this.entries[this.positions.get(message.uuid) ?? -1];
+    return isCompactBoundary(entry) ? entry : undefined;
+  }
+
+  withHead(stretch: SessionMessage[]): SessionMessage[] {
+    const [head, ...rest] = stretch;
+    const boundary = this.boundaryOf(head);
+    return head === undefined || boundary === undefined ? stretch : [withCompaction(head, boundary), ...rest];
+  }
+
+  /** The stretch that ends at `boundary`, or undefined when the entries before it lead elsewhere. */
+  async before(boundary: SessionStoreEntry): Promise<SessionMessage[] | undefined> {
     // The boundary's logical parent is the last entry before the compaction, often a system entry the reader leaves out.
-    const end = positions.get(boundary.logicalParentUuid);
-    if (end === undefined) return thread;
+    const end = this.positions.get(boundary.logicalParentUuid);
+    if (end === undefined) return undefined;
     const ancestors = new Set<unknown>();
     for (let uuid: unknown = boundary.logicalParentUuid; typeof uuid === 'string' && !ancestors.has(uuid); ) {
       ancestors.add(uuid);
-      uuid = entries[positions.get(uuid) ?? -1]?.parentUuid;
+      uuid = this.entries[this.positions.get(uuid) ?? -1]?.parentUuid;
     }
-    const before = entries.slice(0, end + 1);
+    const before = this.entries.slice(0, end + 1);
     const sessionStore: SessionStore = {
       append: async () => {},
       load: async (key) => (key.subpath === undefined ? before : null),
     };
-    const earlier = await read.getSessionMessages(sessionId, { dir, includeSystemMessages: true, sessionStore });
+    const { sessionId, dir } = this;
+    const earlier = await this.read.getSessionMessages(sessionId, { dir, includeSystemMessages: true, sessionStore });
     // The reader picks its own last message; a stretch that ends off the chain leading to the compaction is another branch.
     const last = earlier.at(-1);
-    if (last === undefined || !ancestors.has(last.uuid)) return thread;
-    const seen = new Set(earlier.map((message) => message.uuid));
-    // Messages a compaction kept appear on both sides of it; they stay where they happened.
-    thread = [...earlier, ...thread.filter((message) => !seen.has(message.uuid))];
+    return last !== undefined && ancestors.has(last.uuid) ? this.withHead(earlier) : undefined;
+  }
+}
+
+/** The main thread from its last compaction on: the reader starts at the last boundary by itself. */
+async function loadLastStretch(sessionId: string, dir: string, read: HistoryReaders): Promise<SessionMessage[]> {
+  const thread = await read.getSessionMessages(sessionId, { dir, includeSystemMessages: true });
+  if (thread[0]?.type !== 'system') return thread;
+  return new MainThread(sessionId, dir, read, await readEntries(sessionId, dir, read)).withHead(thread);
+}
+
+/** The stretch of the main thread that ends at the compaction `boundaryUuid`, or null when no such compaction starts a stretch. */
+async function loadStretchBefore(
+  sessionId: string,
+  dir: string,
+  boundaryUuid: string,
+  read: HistoryReaders,
+): Promise<SessionMessage[] | null> {
+  let stretch = await read.getSessionMessages(sessionId, { dir, includeSystemMessages: true });
+  if (stretch[0]?.type !== 'system') return null;
+  const thread = new MainThread(sessionId, dir, read, await readEntries(sessionId, dir, read));
+  // Messages a compaction kept appear on both sides of it; they stay in the later stretch, which the viewer already has.
+  const later = new Set<unknown>();
+  for (;;) {
+    const head = stretch[0];
+    const boundary = thread.boundaryOf(head);
+    if (head === undefined || boundary === undefined) return null;
+    for (const message of stretch) later.add(message.uuid);
+    const earlier = await thread.before(boundary);
+    if (earlier === undefined) return head.uuid === boundaryUuid ? [] : null;
+    stretch = earlier.filter((message) => !later.has(message.uuid));
+    if (head.uuid === boundaryUuid) return stretch;
   }
 }
 
@@ -94,28 +142,72 @@ function toolUseIds(messages: SessionMessage[]): Set<string> {
   return ids;
 }
 
-/** The session's transcript with saved thinking summaries, then each subagent's transcript and the last `task_*` messages seen. */
+/** The stretch with saved thinking summaries, then the messages of each subagent reached from its calls, and every call made in them. */
+async function withSubagents(
+  db: ArcremoteDb,
+  sessionId: string,
+  dir: string,
+  stretch: SessionMessage[],
+  read: HistoryReaders,
+): Promise<{ messages: SessionMessage[]; calls: Set<string> }> {
+  const main = overlayThinking(stretch, listThinkingSummaries(db, sessionId));
+  const agentIds = await read.listSubagents(sessionId, { dir });
+  let pending = (
+    await Promise.all(agentIds.map((agentId) => read.getSubagentMessages(sessionId, agentId, { dir })))
+  ).flat();
+  // Reached from the stretch's own calls only: a message whose call is in another stretch would land on the main thread.
+  const nested: SessionMessage[] = [];
+  let calls = toolUseIds(main);
+  const allCalls = new Set(calls);
+  while (calls.size > 0) {
+    const reached = pending.filter(
+      (message) => message.parent_tool_use_id !== null && calls.has(message.parent_tool_use_id),
+    );
+    if (reached.length === 0) break;
+    nested.push(...reached);
+    const taken = new Set(reached);
+    pending = pending.filter((message) => !taken.has(message));
+    calls = toolUseIds(reached);
+    for (const call of calls) allCalls.add(call);
+  }
+  return { messages: [...main, ...nested], calls: allCalls };
+}
+
+/** The last `task_*` messages seen of each task started by one of `calls`, plus, with `unjoined`, those of tasks no call started. */
+function taskMessages(db: ArcremoteDb, sessionId: string, calls: Set<string>, unjoined: boolean): SessionMessage[] {
+  const events = listTaskEvents(db, sessionId);
+  const callOf = new Map<unknown, string>();
+  for (const event of events) if (typeof event.tool_use_id === 'string') callOf.set(event.task_id, event.tool_use_id);
+  return events
+    .filter((event) => {
+      const call = callOf.get(event.task_id);
+      return call === undefined ? unjoined : calls.has(call);
+    })
+    .map((message) => ({ ...message, uuid: crypto.randomUUID(), session_id: sessionId }) as unknown as SessionMessage);
+}
+
+/** The session's transcript from its last compaction, its subagents, and the `task_*` messages of the tasks it started. */
 export async function loadHistory(
   db: ArcremoteDb,
   sessionId: string,
   dir: string,
   read: HistoryReaders = sdkHistoryReaders,
 ): Promise<SessionMessage[]> {
-  const [messages, agentIds] = await Promise.all([
-    loadMainThread(sessionId, dir, read),
-    read.listSubagents(sessionId, { dir }),
-  ]);
-  const main = overlayThinking(messages, listThinkingSummaries(db, sessionId));
-  const subagents = (
-    await Promise.all(agentIds.map((agentId) => read.getSubagentMessages(sessionId, agentId, { dir })))
-  ).flat();
-  const calls = toolUseIds([...main, ...subagents]);
-  // A message whose call is not in the transcript would land on the main thread, so it is left out.
-  const nested = subagents.filter(
-    (message) => message.parent_tool_use_id !== null && calls.has(message.parent_tool_use_id),
-  );
-  const tasks = listTaskEvents(db, sessionId).map(
-    (message) => ({ ...message, uuid: crypto.randomUUID(), session_id: sessionId }) as unknown as SessionMessage,
-  );
-  return [...main, ...nested, ...tasks];
+  const stretch = await loadLastStretch(sessionId, dir, read);
+  const { messages, calls } = await withSubagents(db, sessionId, dir, stretch, read);
+  return [...messages, ...taskMessages(db, sessionId, calls, true)];
+}
+
+/** The transcript between the compaction `boundaryUuid` and the one before it, with its subagents and tasks; null when that compaction is not found. */
+export async function loadHistoryBefore(
+  db: ArcremoteDb,
+  sessionId: string,
+  dir: string,
+  boundaryUuid: string,
+  read: HistoryReaders = sdkHistoryReaders,
+): Promise<SessionMessage[] | null> {
+  const stretch = await loadStretchBefore(sessionId, dir, boundaryUuid, read);
+  if (stretch === null) return null;
+  const { messages, calls } = await withSubagents(db, sessionId, dir, stretch, read);
+  return [...messages, ...taskMessages(db, sessionId, calls, false)];
 }

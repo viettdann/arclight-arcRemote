@@ -14,6 +14,7 @@ import { PageHeader } from '@/components/page-header';
 import { SessionActions } from '@/components/session-actions';
 import { Button } from '@/components/ui/button';
 import { useProjectCommands } from '@/hooks/use-project-commands';
+import { useEarlierHistory } from '@/session/use-earlier-history';
 import { useSessionStream } from '@/session/use-session-stream';
 
 export const Route = createFileRoute('/m/$machineId/p/$projectId/s/$sessionId')({
@@ -28,7 +29,9 @@ function SessionPage() {
 
 function SessionChat({ machineId, projectId, sessionId }: { machineId: string; projectId: string; sessionId: string }) {
   const navigate = useNavigate();
-  const { state, connection, loaded } = useSessionStream(machineId, projectId, sessionId);
+  const stream = useSessionStream(machineId, projectId, sessionId);
+  const { connection, loaded } = stream;
+  const { state, earlier } = useEarlierHistory(machineId, projectId, sessionId, stream.state);
   const sessions = useQuery({
     queryKey: qk.sessions(machineId, projectId),
     queryFn: () => listSessions(machineId, projectId),
@@ -121,6 +124,7 @@ function SessionChat({ machineId, projectId, sessionId }: { machineId: string; p
             commands={commands}
             projectPath={projectPath}
             tasks={entries}
+            earlier={earlier}
           >
             <TasksSheet
               machineId={machineId}

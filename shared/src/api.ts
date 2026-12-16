@@ -60,6 +60,7 @@ export const ROUTES = {
     request: (pid: string, sid: string, requestId: string) =>
       `/projects/${seg(pid)}/sessions/${seg(sid)}/requests/${seg(requestId)}`,
     events: (pid: string, sid: string) => `/projects/${seg(pid)}/sessions/${seg(sid)}/events`,
+    historyBefore: (pid: string, sid: string) => `/projects/${seg(pid)}/sessions/${seg(sid)}/history`,
   },
 } as const;
 

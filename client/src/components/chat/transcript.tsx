@@ -13,6 +13,7 @@ import {
   useMessageScroller,
 } from '@/components/ui/message-scroller';
 import { Skeleton } from '@/components/ui/skeleton';
+import type { EarlierHistory } from '@/session/use-earlier-history';
 import type { StreamConnection } from '@/session/use-session-stream';
 import {
   ActivityGroup,
@@ -93,11 +94,13 @@ interface EntryBlockProps {
   task?: TaskEntry;
   /** The display name of the model the `advisor` tool consults, once known. */
   advisor?: string;
+  /** Set on the compaction that loads the transcript before it. */
+  earlier?: EarlierHistory;
 }
 
 // One component for a streaming block and the item that replaces it, so a tool row the user opened stays open across the swap.
 // The reducer keeps an item's object identity across updates, so an unchanged block skips rendering entirely.
-const EntryBlock = memo(function EntryBlock({ item, draft, result, running, task, advisor }: EntryBlockProps) {
+const EntryBlock = memo(function EntryBlock({ item, draft, result, running, task, advisor, earlier }: EntryBlockProps) {
   if (draft) {
     if (draft.type === 'text') return <TextBlock text={draft.text} streaming />;
     if (draft.type === 'thinking') return <ThinkingBlock text={draft.text} streaming />;
@@ -128,7 +131,7 @@ const EntryBlock = memo(function EntryBlock({ item, draft, result, running, task
     case 'rate_limit':
       return <ErrorBlock text={rateLimitText(item.window, item.resetsAt)} />;
     case 'compaction':
-      return <CompactionBlock trigger={item.trigger} preTokens={item.preTokens} />;
+      return <CompactionBlock trigger={item.trigger} preTokens={item.preTokens} earlier={earlier} />;
     default:
       return null;
   }
@@ -281,6 +284,8 @@ export interface TranscriptProps {
   projectPath?: string | null;
   /** From `taskEntries`; a call listed here and shown as a task row opens the tasks sheet. */
   tasks: TaskEntry[];
+  /** Loads the transcript before the compaction at its top. */
+  earlier?: EarlierHistory;
   /** Rendered where a subagent's own rows can be drawn: the tasks sheet. */
   children?: ReactNode;
 }
@@ -292,6 +297,7 @@ export function Transcript({
   commands = false,
   projectPath = null,
   tasks,
+  earlier,
   children,
 }: TranscriptProps) {
   const { items, drafts, toolResults } = state;
@@ -312,6 +318,9 @@ export function Transcript({
           ?.displayName ?? state.advisorModel);
 
   const blockProps = (item: TranscriptItem): EntryBlockProps => {
+    if (item.kind === 'compaction' && earlier !== undefined && item.id === earlier.compactionId) {
+      return { item, running: false, earlier };
+    }
     if (item.kind !== 'tool') return { item, running: false };
     const result = toolResults[item.toolUseId];
     // Only an unanswered call of a turn in flight is running; one left unanswered by an interrupted turn is not.

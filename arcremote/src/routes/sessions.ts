@@ -24,6 +24,7 @@ import {
   SetPermissionModeRequest,
 } from '@arcremote/shared/api';
 import { changeStream } from '@arcremote/shared/change-stream';
+import type { HistoryBeforeResponse } from '@arcremote/shared/events';
 import { type Context, Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { AppDeps } from '../app';
@@ -373,6 +374,14 @@ export function sessionRoutes(deps: AppDeps): Hono {
     const project = projectOf(c);
     const log = await manager.open(project.path, c.req.param('sid'));
     return eventStream(log, eventStreamCursor(c.req.raw), c.req.raw.signal);
+  });
+
+  app.get('/projects/:pid/sessions/:sid/history', async (c) => {
+    const project = projectOf(c);
+    const before = c.req.query('before');
+    if (!before) throw invalid('Name the compaction to read before with `before`.');
+    const messages = await manager.historyBefore(project.path, c.req.param('sid'), before);
+    return c.json({ messages } satisfies HistoryBeforeResponse);
   });
 
   return app;

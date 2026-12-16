@@ -41,6 +41,7 @@ import {
   type UpdateMachineRequest,
   type UpdateResponse,
 } from '@arcremote/shared/api';
+import type { HistoryBeforeResponse } from '@arcremote/shared/events';
 
 export class ApiError extends Error {
   readonly code: string;
@@ -264,6 +265,8 @@ export const resolveRequest = (
 
 /** The SSE endpoint; opened with `EventSource`, which resumes by `Last-Event-ID` on its own. */
 export const eventsUrl = (m: string, pid: string, sid: string) => machinePath(m, M.events(pid, sid));
+export const getHistoryBefore = (m: string, pid: string, sid: string, before: string) =>
+  api<HistoryBeforeResponse>(withQuery(machinePath(m, M.historyBefore(pid, sid)), { before }));
 
 export const listCommands = (m: string, pid: string) => api<CommandsResponse>(machinePath(m, M.commands(pid)));
 export const listMentions = (m: string, pid: string, q: string, signal?: AbortSignal) =>

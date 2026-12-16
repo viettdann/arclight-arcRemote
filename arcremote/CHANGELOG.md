@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.8.0
+
+### Added
+
+- `GET /projects/:pid/sessions/:sid/history?before=<uuid>` returns `{ messages }`: the stored transcript between the compaction `before` and the one before it, with the subagents and `task_*` messages its calls started and saved thinking summaries, starting with that earlier compaction when there is one. Messages a compaction kept are left in the later stretch. An id that names no compaction starting a stretch is refused with `compaction_not_found`.
+
+### Changed
+
+- A compacted session read back from disk replays only what came after its last compaction, with the compaction marker first, instead of its whole transcript; read the earlier stretches with `GET /projects/:pid/sessions/:sid/history`. Subagents and tasks whose call came before that compaction are left out with it; a task no call started is kept.
+
 ## 1.7.1
 
 ### Added

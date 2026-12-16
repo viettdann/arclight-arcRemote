@@ -4,12 +4,14 @@ import {
   ArchiveIcon,
   BlocksIcon,
   BrainIcon,
+  ChevronsUpIcon,
   CircleStopIcon,
   FilePenLineIcon,
   FileTextIcon,
   GlobeIcon,
   LinkIcon,
   ListTreeIcon,
+  LoaderCircleIcon,
   MessageCircleQuestionMarkIcon,
   MessagesSquareIcon,
   PlugIcon,
@@ -851,17 +853,43 @@ export function formatTokens(tokens: number): string {
 export const CompactionBlock = memo(function CompactionBlock({
   trigger,
   preTokens,
+  earlier,
 }: {
   trigger: string | null;
   preTokens: number | null;
+  /** Set on the compaction at the top of the transcript while what came before it is unread. */
+  earlier?: { loading: boolean; error: string | null; load: () => void };
 }) {
   const details = [trigger, preTokens !== null ? `${formatTokens(preTokens)} tokens before` : null].filter(Boolean);
+  const label = `Conversation compacted${details.length > 0 ? ` (${details.join(', ')})` : ''}`;
+  if (earlier === undefined) {
+    return (
+      <Marker variant="separator">
+        <MarkerIcon>
+          <ArchiveIcon />
+        </MarkerIcon>
+        <MarkerContent>{label}</MarkerContent>
+      </Marker>
+    );
+  }
+  const action = earlier.loading
+    ? 'Loading earlier messages…'
+    : earlier.error !== null
+      ? `${earlier.error} Tap to retry.`
+      : 'Show earlier messages';
   return (
-    <Marker variant="separator">
-      <MarkerIcon>
-        <ArchiveIcon />
-      </MarkerIcon>
-      <MarkerContent>Conversation compacted{details.length > 0 ? ` (${details.join(', ')})` : ''}</MarkerContent>
+    <Marker
+      variant="separator"
+      render={<button type="button" disabled={earlier.loading} onClick={earlier.load} />}
+      className="cursor-pointer py-2 hover:text-foreground disabled:cursor-wait"
+    >
+      <MarkerIcon>{earlier.loading ? <LoaderCircleIcon className="animate-spin" /> : <ChevronsUpIcon />}</MarkerIcon>
+      <MarkerContent className="flex flex-col items-center">
+        <span>{label}</span>
+        <span className={cn('text-xs', earlier.error !== null ? 'text-destructive' : 'underline underline-offset-3')}>
+          {action}
+        </span>
+      </MarkerContent>
     </Marker>
   );
 });

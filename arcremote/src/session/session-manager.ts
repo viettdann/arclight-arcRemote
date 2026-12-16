@@ -33,7 +33,7 @@ import {
   recordClaudeUsageSample,
   setWebSessionLastWrite,
 } from '../db';
-import { type HistoryReaders, loadHistory, sdkHistoryReaders } from './history';
+import { type HistoryReaders, loadHistory, loadHistoryBefore, sdkHistoryReaders } from './history';
 import { LiveSession, type QueryFn, SessionError, turnCutOffResult } from './live-session';
 import { SessionLog } from './session-log';
 
@@ -369,6 +369,15 @@ export class SessionManager {
       this.loading.set(sessionId, loading);
     }
     return loading;
+  }
+
+  /** The stored stretch that ends at the compaction `boundaryUuid`; a log built from disk starts at the last compaction. */
+  async historyBefore(dir: string, sessionId: string, boundaryUuid: string): Promise<SessionMessage[]> {
+    const messages = await loadHistoryBefore(this.db, sessionId, dir, boundaryUuid, this.readHistory);
+    if (messages === null) {
+      throw new SessionError('compaction_not_found', 404, 'This session has no compaction with that id.');
+    }
+    return messages;
   }
 
   /** The running process of a web session, starting it when there is none. */

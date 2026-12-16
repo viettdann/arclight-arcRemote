@@ -2,10 +2,11 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { SessionMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { LogEvent } from '@arcremote/shared/events';
 import { initialSessionState, reduceSession, type SessionState } from '@arcremote/shared/session-reducer';
-import { openDb } from '../src/db';
-import { loadHistory } from '../src/session/history';
+import { openDb, putTaskEvent, type TaskEventMessage } from '../src/db';
+import { loadHistory, loadHistoryBefore } from '../src/session/history';
 
 const SID = '22222222-2222-4222-8222-222222222222';
 const DIR = '/project';
@@ -89,24 +90,57 @@ function shown(state: SessionState): unknown[] {
   });
 }
 
-test('a session compacted twice reads back whole from disk, without subagents whose call is gone', async () => {
-  writeSession();
-  const history = await loadHistory(openDb(':memory:'), SID, DIR);
-  const state = history.reduce<SessionState>(
+function reduced(history: SessionMessage[]): SessionState {
+  return history.reduce<SessionState>(
     (acc, message, i) => reduceSession(acc, { type: 'history', seq: i + 1, message } as LogEvent),
     initialSessionState,
   );
-  expect(shown(state)).toEqual([
+}
+
+test('a compacted session reads back from its last compaction, without subagents whose call came before it', async () => {
+  writeSession();
+  const history = await loadHistory(openDb(':memory:'), SID, DIR);
+  expect(shown(reduced(history))).toEqual([
+    ['compaction', 200],
+    [null, 'second question'],
+    [null, 'second answer'],
+    [null, 'third question'],
+    [null, 'third answer'],
+  ]);
+});
+
+test('each earlier stretch reads back from its compaction, keeping kept messages in the later stretch', async () => {
+  writeSession();
+  const db = openDb(':memory:');
+  const middle = await loadHistoryBefore(db, SID, DIR, 'b2');
+  // u3 and a3 were kept by the second compaction, so the viewer already has them.
+  expect(shown(reduced(middle ?? []))).toEqual([['compaction', 100]]);
+  const first = await loadHistoryBefore(db, SID, DIR, 'b1');
+  expect(shown(reduced(first ?? []))).toEqual([
     [null, 'first question'],
     [null, 'tool'],
     [null, 'first answer'],
-    ['compaction', 100],
-    [null, 'second question'],
-    [null, 'second answer'],
-    ['compaction', 200],
-    [null, 'third question'],
-    [null, 'third answer'],
     ['toolu_early', 'go'],
     ['toolu_early', 'early agent'],
   ]);
+});
+
+test('a task goes with the stretch whose call started it; a task no call started goes with the last one', async () => {
+  writeSession();
+  const db = openDb(':memory:');
+  const task = (taskId: string, subtype: string, fields: Record<string, unknown>) =>
+    putTaskEvent(db, SID, { type: 'system', subtype, task_id: taskId, ...fields } as unknown as TaskEventMessage);
+  task('t-early', 'task_started', { tool_use_id: 'toolu_early', description: 'early' });
+  task('t-early', 'task_notification', { status: 'completed' });
+  task('t-loose', 'task_started', { description: 'loose' });
+  const runs = (history: SessionMessage[] | null) => Object.keys(reduced(history ?? []).taskRuns);
+  expect(runs(await loadHistory(db, SID, DIR))).toEqual(['t-loose']);
+  expect(runs(await loadHistoryBefore(db, SID, DIR, 'b1'))).toEqual(['t-early']);
+});
+
+test('a stretch is not read before an id that names no compaction', async () => {
+  writeSession();
+  const db = openDb(':memory:');
+  expect(await loadHistoryBefore(db, SID, DIR, 'u4')).toBeNull();
+  expect(await loadHistoryBefore(db, SID, DIR, 'missing')).toBeNull();
 });

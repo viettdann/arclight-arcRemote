@@ -35,6 +35,11 @@ export type LogEventBody =
 
 export type LogEvent = { seq: number } & LogEventBody;
 
+/** `GET ROUTES.machine.historyBefore`: the transcript between a compaction and the one before it, which the event log leaves out. */
+export interface HistoryBeforeResponse {
+  messages: SessionMessage[];
+}
+
 /** The SSE frame id: `<epoch>:<seq>`. */
 export function formatEventId(epoch: string, seq: number): string {
   return `${epoch}:${seq}`;
