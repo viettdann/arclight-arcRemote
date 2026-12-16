@@ -19,10 +19,11 @@ function ToastPortal({ ...props }: ToastPrimitive.Portal.Props) {
 
 function ToastViewport({ className, ...props }: ToastPrimitive.Viewport.Props) {
   return (
+    // Above sheets and dialogs (z-50), whose portals mount after this one and would otherwise paint over it.
     <ToastPrimitive.Viewport
       data-slot="toast-viewport"
       className={cn(
-        "pointer-events-none fixed inset-x-4 bottom-4 z-50 max-sm:top-[max(1rem,env(safe-area-inset-top))] max-sm:bottom-auto mx-auto w-auto max-w-sm outline-none sm:right-4 sm:left-auto sm:mx-0 sm:w-full",
+        "pointer-events-none fixed inset-x-4 bottom-4 z-60 max-sm:top-[max(1rem,env(safe-area-inset-top))] max-sm:bottom-auto mx-auto w-auto max-w-sm outline-none sm:right-4 sm:left-auto sm:mx-0 sm:w-full",
         className
       )}
       {...props}
@@ -216,6 +217,16 @@ function Toaster({
   )
 }
 
+// A modal sheet or dialog sees a press on a toast above it as an outside press; callers cancel that close.
+function isToastPress(eventDetails: { reason: string; event: Event }) {
+  const { target } = eventDetails.event
+  return (
+    eventDetails.reason === "outside-press" &&
+    target instanceof Element &&
+    target.closest('[data-slot="toast-viewport"]') !== null
+  )
+}
+
 const createToastManager = ToastPrimitive.createToastManager
 const useToastManager = ToastPrimitive.useToastManager
 
@@ -231,6 +242,7 @@ export {
   ToastTitle,
   ToastViewport,
   createToastManager,
+  isToastPress,
   toast,
   useToastManager,
 }
