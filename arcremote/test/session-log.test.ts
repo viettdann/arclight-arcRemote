@@ -142,6 +142,33 @@ test('a replay after coalescing reduces to the same items as the uncoalesced str
   ]);
 });
 
+test('coalescing leaves an earlier since() snapshot intact and keeps the remaining events in order', () => {
+  const log = new SessionLog();
+  const kept = [
+    sdk({ type: 'user', uuid: 'user-1', parent_tool_use_id: null, message: { role: 'user', content: 'hi' } }),
+    sdk({ type: 'system', subtype: 'status', uuid: 'status-1' }),
+  ].map((message) => log.append({ type: 'sdk', message }).seq);
+  for (const message of textBlock(0, ['Hello ', 'there.'])) log.append({ type: 'sdk', message });
+  const snap = log.since(0);
+  const snapLength = snap.length;
+
+  const reply = assistant('a-1', 'msg_1', { type: 'text', text: 'Hello there.' });
+  kept.push(log.append({ type: 'sdk', message: reply }).seq);
+  log.coalesce(reply);
+
+  // A since() that returned a view of the stored array would lose these to the in-place compaction.
+  expect(snap.length).toBe(snapLength);
+  expect(snap.filter(isStream).length).toBe(4);
+  expect(log.since(0).some(isStream)).toBe(false);
+  expect(log.since(0).map((event) => event.seq)).toEqual(kept);
+
+  for (const message of textBlock(0, ['Bye.'])) log.append({ type: 'sdk', message });
+  const result = sdk({ type: 'result', subtype: 'success', uuid: 'result-1', is_error: false, result: 'Bye.' });
+  kept.push(log.append({ type: 'sdk', message: result }).seq);
+  log.coalesce(result);
+  expect(log.since(0).map((event) => event.seq)).toEqual(kept);
+});
+
 test('since(seq) after a disconnect returns each later event once', () => {
   const log = new SessionLog();
   const seen: number[] = [];

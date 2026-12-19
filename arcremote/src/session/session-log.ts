@@ -70,7 +70,7 @@ export class SessionLog {
   }
 
   private removeStreamEvents(remove: (event: LogEvent, parent: string | null) => boolean): void {
-    const head = this.events.slice(0, this.streamFloor);
+    let w = this.streamFloor;
     let floor = -1;
     for (let i = this.streamFloor; i < this.events.length; i++) {
       const event = this.events[i];
@@ -79,14 +79,15 @@ export class SessionLog {
         const inner = event.message;
         const parent = inner.type === 'stream_event' ? (inner.parent_tool_use_id ?? null) : null;
         if (remove(event, parent)) continue;
-        if (floor === -1) floor = head.length;
+        if (floor === -1) floor = w;
       }
-      head.push(event);
+      this.events[w++] = event;
     }
-    this.events = head;
-    this.streamFloor = floor === -1 ? head.length : floor;
+    this.events.length = w;
+    this.streamFloor = floor === -1 ? w : floor;
   }
 
+  // Must keep returning a copy: `removeStreamEvents` compacts `events` in place and `sse.ts` keeps the result as its backlog.
   /** The stored events with a larger `seq`, oldest first. */
   since(seq: number): LogEvent[] {
     let low = 0;

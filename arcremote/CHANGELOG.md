@@ -6,6 +6,7 @@
 
 - Runs on Hono 5 instead of Hono 4; routes, request validation and error responses are unchanged.
 - Machines run Claude Code 2.1.351 (Claude Agent SDK 0.3.351) and download it on start. In `default` (Ask) and `acceptEdits` modes, a Bash command containing `$`, brackets, comments, assignments, several lines or non-ASCII letters now shows an approval card instead of running; in `dontAsk` mode such a command is refused (Claude Agent SDK 0.3.347).
+- Dropping a live turn's typing-preview events after each reply now costs the same however long the session's stored history is.
 
 ### Fixed
 
