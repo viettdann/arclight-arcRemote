@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.8.1
+
+### Changed
+
+- Machines run Claude Code 2.1.351 (Claude Agent SDK 0.3.351) and download it on start. In `default` (Ask) and `acceptEdits` modes, a Bash command containing `$`, brackets, comments, assignments, several lines or non-ASCII letters now shows an approval card instead of running; in `dontAsk` mode such a command is refused (Claude Agent SDK 0.3.347).
+
+### Fixed
+
+- A session's history read back from disk keeps every turn after a question or permission prompt left unanswered, such as one waiting when the session closed (Claude Agent SDK 0.3.347).
+- Forking a session from a message before a compaction, or after a very long message, keeps the earlier conversation in the copy (Claude Agent SDK 0.3.341, 0.3.349).
+
 ## 1.8.0
 
 ### Added
