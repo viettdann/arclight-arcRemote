@@ -50,17 +50,23 @@ function fuzzyPattern(needle: string): string {
 // Lines are deduplicated before they count toward the limit, so a folder holding thousands of files takes one slot.
 async function readLines(
   stream: ReadableStream<Uint8Array>,
-  limit: number,
+  limit = Number.POSITIVE_INFINITY,
+  onLine?: () => void,
 ): Promise<{ lines: string[]; truncated: boolean }> {
   const decoder = new TextDecoder();
   const lines = new Set<string>();
+  const add = (line: string): void => {
+    if (line === '' || lines.has(line)) return;
+    lines.add(line);
+    onLine?.();
+  };
   let rest = '';
   let truncated = false;
   for await (const chunk of stream) {
     const parts = (rest + decoder.decode(chunk, { stream: true })).split('\n');
     rest = parts.pop() ?? '';
     for (const line of parts) {
-      if (line !== '') lines.add(line);
+      add(line);
       if (lines.size >= limit) {
         truncated = true;
         break;
@@ -68,7 +74,7 @@ async function readLines(
     }
     if (truncated) break;
   }
-  if (!truncated && rest !== '') lines.add(rest);
+  if (!truncated) add(rest);
   return { lines: [...lines], truncated };
 }
 
@@ -122,21 +128,164 @@ async function existingWellKnownDirs(root: string): Promise<string[]> {
   return found.filter((dir) => dir !== null);
 }
 
-/** rg walks the tree and applies the ignore rules, plus a second walk of the well-known folders that ignores .gitignore; the caller only ever ranks what comes back. */
+interface IndexedPaths {
+  paths: string[];
+  lower: string[];
+}
+
+interface ProjectListing {
+  main: IndexedPaths;
+  extra: IndexedPaths;
+}
+
+type ProjectFilesEntry =
+  | { kind: 'pending'; walk: Promise<ProjectListing | null> }
+  | { kind: 'ready'; listing: ProjectListing; expiresAt: number }
+  | { kind: 'tooLarge'; expiresAt: number };
+
+// Counted from walk completion; a file created meanwhile stays out of the suggestions until it ends.
+const PROJECT_FILES_TTL_MS = 10_000;
+
+// 272,800 paths held about 38 MB, so this caps one cached listing near 70 MB.
+const PROJECT_FILES_MAX_PATHS = 500_000;
+
+const PROJECT_FILES_WALK_TIMEOUT_MS = 15_000;
+
+const projectFiles = new Map<string, ProjectFilesEntry>();
+
+function indexPaths(paths: string[]): IndexedPaths {
+  return { paths, lower: paths.map((path) => path.toLowerCase()) };
+}
+
+/** Both walks unfiltered and uncapped; null when they pass PROJECT_FILES_MAX_PATHS or PROJECT_FILES_WALK_TIMEOUT_MS. */
+async function walkProjectFiles(root: string): Promise<ProjectListing | null> {
+  const wellKnown = await existingWellKnownDirs(root);
+  const argvs = wellKnown.length === 0 ? [LIST_ARGV] : [LIST_ARGV, [...WELL_KNOWN_LIST_ARGV, '--', ...wellKnown]];
+  const procs: Bun.Subprocess<'ignore', 'pipe', 'ignore'>[] = [];
+  const stop = (): void => {
+    for (const proc of procs) proc.kill();
+  };
+  try {
+    for (const argv of argvs) {
+      procs.push(Bun.spawn(argv, { cwd: root, stdin: 'ignore', stdout: 'pipe', stderr: 'ignore' }));
+    }
+  } catch {
+    stop();
+    throw new RipgrepUnavailableError();
+  }
+  let total = 0;
+  let tooLarge = false;
+  const giveUp = (): void => {
+    tooLarge = true;
+    stop();
+  };
+  const timer = setTimeout(giveUp, PROJECT_FILES_WALK_TIMEOUT_MS);
+  try {
+    const [main = [], extra = []] = await Promise.all(
+      procs.map(async (proc) => {
+        const { lines } = await readLines(proc.stdout, undefined, () => {
+          if (++total > PROJECT_FILES_MAX_PATHS && !tooLarge) giveUp();
+        });
+        return lines;
+      }),
+    );
+    if (tooLarge) return null;
+    return { main: indexPaths(main), extra: indexPaths(extra) };
+  } finally {
+    clearTimeout(timer);
+    stop();
+  }
+}
+
+function startProjectWalk(root: string): ProjectFilesEntry {
+  const pending: ProjectFilesEntry = { kind: 'pending', walk: walkProjectFiles(root) };
+  projectFiles.set(root, pending);
+  pending.walk.then(
+    (listing) => {
+      if (projectFiles.get(root) !== pending) return;
+      const expiresAt = Date.now() + PROJECT_FILES_TTL_MS;
+      const settled: ProjectFilesEntry =
+        listing === null ? { kind: 'tooLarge', expiresAt } : { kind: 'ready', listing, expiresAt };
+      projectFiles.set(root, settled);
+      setTimeout(() => {
+        if (projectFiles.get(root) === settled) projectFiles.delete(root);
+      }, PROJECT_FILES_TTL_MS).unref();
+    },
+    () => {
+      if (projectFiles.get(root) === pending) projectFiles.delete(root);
+    },
+  );
+  return pending;
+}
+
+// Same subsequence rule as fuzzyPattern, and the same SCAN_LIMIT cut in walk order as readLines.
+function filterPaths(indexed: IndexedPaths, needle: string[]): { hits: string[]; truncated: boolean } {
+  const hits: string[] = [];
+  for (let i = 0; i < indexed.lower.length; i++) {
+    const lower = indexed.lower[i] as string;
+    let from = 0;
+    let c = 0;
+    for (; c < needle.length; c++) {
+      const at = lower.indexOf(needle[c] as string, from);
+      if (at === -1) break;
+      from = at + 1;
+    }
+    if (c < needle.length) continue;
+    hits.push(indexed.paths[i] as string);
+    if (hits.length >= SCAN_LIMIT) return { hits, truncated: true };
+  }
+  return { hits, truncated: false };
+}
+
+/** rg walks the tree once per filter, plus a second walk of the well-known folders that ignores .gitignore. */
+async function listProjectFilesPerQuery(
+  root: string,
+  needle: string,
+  signal: AbortSignal | undefined,
+): Promise<{ files: string[]; truncated: boolean }> {
+  const filterArgv = needle === '' ? null : ['rg', '--ignore-case', '--regexp', fuzzyPattern(needle)];
+  const wellKnown = await existingWellKnownDirs(root);
+  const [main, extra] = await Promise.all([
+    runRipgrep(root, LIST_ARGV, filterArgv, signal),
+    wellKnown.length === 0
+      ? { lines: [], truncated: false }
+      : runRipgrep(root, [...WELL_KNOWN_LIST_ARGV, '--', ...wellKnown], filterArgv, signal),
+  ]);
+  return { files: [...new Set([...main.lines, ...extra.lines])], truncated: main.truncated || extra.truncated };
+}
+
+/** Files under `root` holding `needle` as a subsequence, filtered from a listing reused per root for PROJECT_FILES_TTL_MS; the caller only ever ranks what comes back. */
 export async function listProjectFiles(
   root: string,
   needle: string,
   options: ListOptions = {},
 ): Promise<{ files: string[]; truncated: boolean }> {
-  const filterArgv = needle === '' ? null : ['rg', '--ignore-case', '--regexp', fuzzyPattern(needle)];
-  const wellKnown = await existingWellKnownDirs(root);
-  const [main, extra] = await Promise.all([
-    runRipgrep(root, LIST_ARGV, filterArgv, options.signal),
-    wellKnown.length === 0
-      ? { lines: [], truncated: false }
-      : runRipgrep(root, [...WELL_KNOWN_LIST_ARGV, '--', ...wellKnown], filterArgv, options.signal),
-  ]);
-  return { files: [...new Set([...main.lines, ...extra.lines])], truncated: main.truncated || extra.truncated };
+  const { signal } = options;
+  if (signal?.aborted) return { files: [], truncated: false };
+  let entry = projectFiles.get(root);
+  if (entry === undefined || (entry.kind !== 'pending' && entry.expiresAt <= Date.now())) {
+    entry = startProjectWalk(root);
+  }
+  let listing: ProjectListing | null;
+  if (entry.kind === 'pending') {
+    // The walk is shared with other callers, so an abort only stops this call from waiting on it.
+    const aborted = Promise.withResolvers<null>();
+    const onAbort = (): void => aborted.resolve(null);
+    signal?.addEventListener('abort', onAbort, { once: true });
+    try {
+      listing = await Promise.race([entry.walk, aborted.promise]);
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
+    }
+    if (signal?.aborted) return { files: [], truncated: false };
+  } else {
+    listing = entry.kind === 'ready' ? entry.listing : null;
+  }
+  if (listing === null) return listProjectFilesPerQuery(root, needle, signal);
+  const chars = [...normalizeMentionQuery(needle)];
+  const main = filterPaths(listing.main, chars);
+  const extra = filterPaths(listing.extra, chars);
+  return { files: [...new Set([...main.hits, ...extra.hits])], truncated: main.truncated || extra.truncated };
 }
 
 /** Root-relative folders under `root` whose path holds `query` as a subsequence, with every ancestor of a hit, for the ranking to choose from. */
