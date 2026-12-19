@@ -139,3 +139,11 @@
     @apply font-sans;
   }
 }
+
+/* Streamdown 2.8.2+ wraps a code block in a bare div, out of reach of its root's first/last-child margin reset. */
+.space-y-4 > div:first-child > [data-streamdown="code-block"] {
+  margin-top: 0;
+}
+.space-y-4 > div:last-child > [data-streamdown="code-block"] {
+  margin-bottom: 0;
+}

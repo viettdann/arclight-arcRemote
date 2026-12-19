@@ -25,7 +25,7 @@ import {
   WrenchIcon,
 } from 'lucide-react';
 import { createContext, memo, type ReactNode, use, useState } from 'react';
-import { type Components, Streamdown } from 'streamdown';
+import { type Components, defaultComponents, Streamdown } from 'streamdown';
 import { DiffStats, PathLabel } from '@/components/file-labels';
 import { Bubble, BubbleContent } from '@/components/ui/bubble';
 import {
@@ -80,10 +80,25 @@ const COPY_HIT_AREA = "relative after:absolute after:-inset-2 after:content-['']
 
 const TRIGGER_CLASS = 'min-h-6 pointer-coarse:min-h-10';
 
+/** A hardened URL as rehype-harden 1.1.9 left it: null for a bare relative URL, root-relative for `./` and `../`; 1.1.12 keeps both as links into this web app. */
+function chatUrlOf(url: string): string | null {
+  if (url === '' || url.startsWith('/') || url.startsWith('#') || URL.canParse(url)) return url;
+  if (!url.startsWith('./') && !url.startsWith('../')) return null;
+  const { pathname, search, hash } = new URL(url, 'http://example.com');
+  return `${pathname}${search}${hash}`;
+}
+
 // Model output is untrusted: an image the browser fetches by itself can carry session data away in its URL, so only inline images render and the rest become links the user chooses to open.
 export const MARKDOWN_COMPONENTS: Components = {
   img: ({ src, alt }) => {
-    const url = typeof src === 'string' ? src : '';
+    const url = typeof src === 'string' ? chatUrlOf(src) : '';
+    if (url === null) {
+      return (
+        <span className="inline-block bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-400 px-3 py-1 rounded text-sm">
+          [Image blocked: {alt || 'No description'}]
+        </span>
+      );
+    }
     if (url.startsWith('data:image/') || url.startsWith('blob:')) {
       return <img src={url} alt={alt ?? ''} className="max-h-64 max-w-full rounded-lg border object-contain" />;
     }
@@ -92,6 +107,17 @@ export const MARKDOWN_COMPONENTS: Components = {
         {alt || url}
       </a>
     );
+  },
+  a: (props) => {
+    const href = typeof props.href === 'string' ? chatUrlOf(props.href) : props.href;
+    if (href === null) {
+      return (
+        <span title={`Blocked URL: ${props.href}`} className="text-gray-500">
+          {props.children} [blocked]
+        </span>
+      );
+    }
+    return <defaultComponents.a {...props} href={href} />;
   },
 };
 
