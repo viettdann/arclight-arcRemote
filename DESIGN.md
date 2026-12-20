@@ -15,9 +15,12 @@
 ## Tokens
 - Source: `client/src/index.css` (`@theme inline` over CSS variables). Components use semantic tokens only.
 - Themes: light and dark, set by the `dark` class on `<html>` (`client/src/lib/theme.ts`). Settings > Appearance picks System (follows `prefers-color-scheme`), Light or Dark, stored in `localStorage`.
+- Palettes: `github` (default, GitHub Primer colors) and `neutral` (greyscale), set by `data-palette` on `<html>` and picked in Settings > Appearance. A palette overrides color tokens only, with the same keys in its light and dark blocks.
+- Adding a palette: add its light and dark blocks in `index.css`, the `Palette` value in `lib/theme.ts`, the option in `components/settings/appearance.tsx`, and the check in the inline script in `client/index.html`.
+- Syntax colors: Shiki `github-light-default` and `github-dark-default` in every palette.
 
 ## Decisions
-- Accent: none. The UI is neutral; `primary` (near-black, near-white in dark) marks the one primary action of a view and the current onboarding step.
+- Accent: `primary` (blue in `github`, near-black or near-white in `neutral`) fills the one primary action of a view, the current onboarding step, a picked option and the running-tasks count; `ring` (focus) and `link` (link text, lighter than `primary` in dark so it reads on the page) follow it. Nothing else takes the accent.
 - Status: `success` is for a machine being online and for added lines and files in a diff, `destructive` for errors, deletion and removed lines and files. The composer's context ring is the one gauge: `success`, then `warning`, then `destructive` as the session nears compaction. Nothing else is colored.
 - Type: Geist Variable at 14px base, weights 400, 500 and 600. Monospace only for keys, ids, paths, commands and output.
 - Radius: `--radius` 10px scale; frame panels `rounded-xl`, rows and other panels `rounded-lg`, chips and inline controls `rounded-md`.

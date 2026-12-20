@@ -340,7 +340,7 @@ function MachineRow({
                     {' · '}
                     <button
                       type="button"
-                      className="-my-1 rounded-sm py-1 text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                      className="-my-1 rounded-sm py-1 text-link underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
                       onClick={() => onUpdate(updateVersion)}
                     >
                       {updateVersion} available · Update
