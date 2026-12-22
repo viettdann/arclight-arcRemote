@@ -135,9 +135,12 @@ function formatSize(bytes: number): string {
   return `${sizeFormat.format(bytes / (1024 * 1024))} MB`;
 }
 
-const OpenFilePanelContext = createContext<((projectId: string) => void) | null>(null);
+/** With a path, the panel opens on that file, its folders expanded behind it; without one it opens as it was left. */
+type OpenFilePanel = (projectId: string, path?: string) => void;
 
-export function useOpenFilePanel(): (projectId: string) => void {
+const OpenFilePanelContext = createContext<OpenFilePanel | null>(null);
+
+export function useOpenFilePanel(): OpenFilePanel {
   const openFilePanel = useContext(OpenFilePanelContext);
   if (!openFilePanel) throw new Error('useOpenFilePanel: no FilePanelProvider above this component');
   return openFilePanel;
@@ -145,11 +148,20 @@ export function useOpenFilePanel(): (projectId: string) => void {
 
 /** One file sheet per machine layout; the open file and expanded folders survive moving between sessions. */
 export function FilePanelProvider({ machineId, children }: { machineId: string; children: ReactNode }) {
-  const [target, setTarget] = useState<{ machineId: string; projectId: string } | null>(null);
+  const [target, setTarget] = useState<{
+    machineId: string;
+    projectId: string;
+    path: string | null;
+    request: number;
+  } | null>(null);
   const [open, setOpen] = useState(false);
-  const openFilePanel = useCallback(
-    (projectId: string) => {
-      setTarget({ machineId, projectId });
+  const openFilePanel = useCallback<OpenFilePanel>(
+    (projectId, path) => {
+      setTarget((prev) =>
+        path === undefined && prev?.machineId === machineId && prev.projectId === projectId
+          ? prev
+          : { machineId, projectId, path: path ?? null, request: (prev?.request ?? 0) + 1 },
+      );
       setOpen(true);
     },
     [machineId],
@@ -158,12 +170,13 @@ export function FilePanelProvider({ machineId, children }: { machineId: string; 
   return (
     <OpenFilePanelContext value={openFilePanel}>
       {children}
-      {/* The target outlives `open` so the sheet keeps its content while it animates out; the key drops one folder's tree before another's opens. */}
+      {/* The target outlives `open` so the sheet keeps its content while it animates out; the key starts a fresh panel for another folder or a requested file. */}
       {target?.machineId === machineId ? (
         <FilePanel
-          key={target.projectId}
+          key={target.request}
           machineId={machineId}
           projectId={target.projectId}
+          initialPath={target.path}
           open={open}
           onOpenChange={setOpen}
         />
@@ -188,29 +201,45 @@ export function FilePanelButton({ projectId }: { projectId: string }) {
   );
 }
 
+function ancestorsOf(path: string): string[] {
+  const parts = path.split('/').slice(0, -1);
+  return parts.map((_, index) => parts.slice(0, index + 1).join('/'));
+}
+
 function FilePanel({
   machineId,
   projectId,
+  initialPath,
   open,
   onOpenChange,
 }: {
   machineId: string;
   projectId: string;
+  initialPath: string | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const queryClient = useQueryClient();
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
-  const [openPath, setOpenPath] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(
+    () => new Set(initialPath === null ? [] : ancestorsOf(initialPath)),
+  );
+  const [openPath, setOpenPath] = useState(initialPath);
+  // Outlives `openPath` so the tree still shows which file was last viewed.
+  const [selected, setSelected] = useState(initialPath);
   const [showSource, setShowSource] = useState(false);
   const [wrap, setWrap] = useState(true);
   // Bumped by Refresh so an open image is fetched again: the same URL would be served from memory.
   const [revision, setRevision] = useState(0);
   const treeRef = useRef<HTMLDivElement>(null);
   const treeScroll = useRef(0);
+  const revealSelected = useRef(initialPath !== null);
   // display:none drops a scroller's offset in Blink and WebKit, so going back restores the last one seen.
   useLayoutEffect(() => {
-    if (openPath === null && treeRef.current) treeRef.current.scrollTop = treeScroll.current;
+    if (openPath !== null || !treeRef.current) return;
+    treeRef.current.scrollTop = treeScroll.current;
+    if (!revealSelected.current) return;
+    revealSelected.current = false;
+    treeRef.current.querySelector('[data-selected]')?.scrollIntoView({ block: 'center' });
   }, [openPath]);
 
   // Shares the sidebar's cached lists; an older arcremote has no file routes.
@@ -239,6 +268,7 @@ function FilePanel({
   }, []);
   const openFile = useCallback((path: string) => {
     setOpenPath(path);
+    setSelected(path);
     setShowSource(false);
   }, []);
   const refresh = () => {
@@ -367,7 +397,7 @@ function FilePanel({
                 downloadable={downloadable}
                 expanded={expanded}
                 gitMarks={gitMarks}
-                selected={openPath}
+                selected={selected}
                 onToggle={toggle}
                 onOpenFile={openFile}
               />
@@ -595,7 +625,10 @@ function FileRow({
     );
   }
   return (
-    <div className={cn('group flex min-w-0 items-center rounded-md', selected ? 'bg-muted' : 'hover:bg-muted')}>
+    <div
+      data-selected={selected || undefined}
+      className={cn('group flex min-w-0 items-center rounded-md', selected ? 'bg-muted' : 'hover:bg-muted')}
+    >
       <button type="button" className={ROW_CLASS} style={indent(depth)} onClick={onOpen}>
         {content}
       </button>

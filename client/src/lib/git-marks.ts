@@ -11,16 +11,20 @@ function gitMarkOf({ index, worktree }: GitStatusResponse['files'][number]): Git
   return xy === '??' || xy === 'A.' || xy === 'AM' || xy === '.A' ? 'new' : 'modified';
 }
 
+/** A status path counted from the project folder; null when it lies outside, or an older arcremote sent no `prefix` to tell. */
+export function pathInProject(prefix: string | undefined, path: string): string | null {
+  return prefix !== undefined && path.startsWith(prefix) ? path.slice(prefix.length) : null;
+}
+
 /** Marks by path from the project folder, for each changed file and every folder above it; a folder takes its most pressing mark. */
 export function gitMarksByPath(status: GitStatusResponse | undefined): ReadonlyMap<string, GitMark> {
   const marks = new Map<string, GitMark>();
-  // Without a prefix the project may sit in a subfolder, where root paths would mark the wrong files.
-  if (status?.prefix === undefined) return marks;
-  for (const file of status.files) {
-    if (!file.path.startsWith(status.prefix)) continue;
+  for (const file of status?.files ?? []) {
+    const inProject = pathInProject(status?.prefix, file.path);
+    if (inProject === null) continue;
     const mark = gitMarkOf(file);
     // An untracked nested repository is listed as a folder, with a trailing slash.
-    let path = file.path.slice(status.prefix.length).replace(/\/$/, '');
+    let path = inProject.replace(/\/$/, '');
     while (path !== '') {
       const current = marks.get(path);
       if (current === undefined || MARK_RANK[mark] > MARK_RANK[current]) marks.set(path, mark);

@@ -11,6 +11,7 @@ import {
   ArrowUpFromLineIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  FolderTreeIcon,
   GitBranchIcon,
   LoaderCircleIcon,
   MinusIcon,
@@ -51,6 +52,7 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { CommitDetailDialog, formatCommitDate } from '@/components/commit-detail-dialog';
+import { FilePanelProvider, useOpenFilePanel } from '@/components/file-panel';
 import { GitPatch } from '@/components/git-patch';
 import {
   DropdownMenu,
@@ -64,6 +66,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
 import { toast } from '@/components/ui/toast';
 import { clearStoredState, useStoredState } from '@/hooks/use-stored-state';
+import { pathInProject } from '@/lib/git-marks';
 import { cn } from '@/lib/utils';
 
 type GitFile = GitStatusResponse['files'][number];
@@ -304,15 +307,19 @@ function GitPanel({
                   </Button>
                 </div>
               </div>
-              <Changes
-                machineId={machineId}
-                projectId={projectId}
-                files={status.data.files}
-                canAct={canAct}
-                canCommit={canCommit}
-                busy={busy}
-                act={act}
-              />
+              {/* Its own file sheet, nested in this one: a sibling sheet's clicks would count as outside this one and close it. */}
+              <FilePanelProvider machineId={machineId}>
+                <Changes
+                  machineId={machineId}
+                  projectId={projectId}
+                  files={status.data.files}
+                  prefix={status.data.prefix}
+                  canAct={canAct}
+                  canCommit={canCommit}
+                  busy={busy}
+                  act={act}
+                />
+              </FilePanelProvider>
               <Log machineId={machineId} projectId={projectId} enabled={open} canAct={canAct} />
             </>
           )}
@@ -629,6 +636,7 @@ function Changes({
   machineId,
   projectId,
   files,
+  prefix,
   canAct,
   canCommit,
   busy,
@@ -637,12 +645,14 @@ function Changes({
   machineId: string;
   projectId: string;
   files: GitFile[];
+  prefix: string | undefined;
   canAct: boolean;
   canCommit: boolean;
   busy: boolean;
   act: Act;
 }) {
   const queryClient = useQueryClient();
+  const openFilePanel = useOpenFilePanel();
   const [expanded, setExpanded] = useState<string | null>(null);
   const [amend, setAmend] = useState(false);
   const messageKey = `arcremote.commit.${machineId}.${projectId}`;
@@ -706,6 +716,7 @@ function Changes({
         <ul className="flex min-w-0 flex-col divide-y rounded-lg border">
           {files.map((file) => {
             const isOpen = expanded === file.path;
+            const viewPath = isViewable(file) ? pathInProject(prefix, file.path) : null;
             return (
               <li key={file.path} className="min-w-0">
                 <div className="flex min-h-10 min-w-0 items-center gap-1 pl-1">
@@ -721,6 +732,17 @@ function Changes({
                       {changeLabel(file)}
                     </Badge>
                   </button>
+                  {viewPath !== null ? (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="size-10 shrink-0 md:size-8"
+                      title="Open in Files"
+                      onClick={() => openFilePanel(projectId, viewPath)}
+                    >
+                      <FolderTreeIcon />
+                    </Button>
+                  ) : null}
                   {canAct && hasWorktreeChange(file) ? (
                     <Button
                       variant="ghost"
@@ -832,6 +854,12 @@ function hasWorktreeChange(file: GitFile): boolean {
 
 function isStaged(file: GitFile): boolean {
   return file.index !== '.' && file.index !== '?';
+}
+
+/** False for a deleted file, and for an untracked nested repository, listed as a folder with a trailing slash. */
+function isViewable(file: GitFile): boolean {
+  const deleted = file.worktree === '.' ? file.index === 'D' : file.worktree === 'D' && file.index !== 'U';
+  return !deleted && !file.path.endsWith('/');
 }
 
 function changeLabel(file: GitFile): string {
