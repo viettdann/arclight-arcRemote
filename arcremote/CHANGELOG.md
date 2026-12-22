@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.8.2
+
+### Added
+
+- Claude Opus 5.6 (`claude-opus-5-6`) and Claude Sonnet 5.6 (`claude-sonnet-5-6`) in the model picker. Sessions on `default`, `opus` or `sonnet` move to them at their next start and begin at `medium` effort; a session pinned to `claude-opus-5-5` or `claude-sonnet-5-5` stays on it (Claude Code 2.1.354).
+
+### Changed
+
+- Machines run Claude Code 2.1.354 (Claude Agent SDK 0.3.354) and download it on start.
+- The model list a machine remembers is dropped when Claude Code changes version, so the first picker after an update asks the new Claude Code instead of showing the old models until a session starts.
+
+### Fixed
+
+- A session resumed after an empty message or a background job's report keeps its earlier conversation (Claude Agent SDK 0.3.352).
+- Listing models or commands no longer risks signing the machine out when a login token refresh was in progress as the probe process closed (Claude Agent SDK 0.3.352).
+- Stopping a turn ends a running Bash command even after a queued message had interrupted that turn (Claude Agent SDK 0.3.353).
+- `@`-mentions and `ultrathink` in queued messages are no longer ignored when one of them carries an image (Claude Agent SDK 0.3.354).
+- Restarting a session no longer misses the prompt cache because of a chart hint that came and went in the system prompt (Claude Agent SDK 0.3.354).
+
 ## 1.8.1
 
 ### Changed

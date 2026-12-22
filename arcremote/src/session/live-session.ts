@@ -203,7 +203,7 @@ export class LiveSession {
       onProcessSpawned: (pid: number) => void;
       onProcessExit: () => void;
     } = {
-      // Not in the SDK's types (0.3.351): its local spawn reports the CLI's pid and exit through these.
+      // Not in the SDK's types (0.3.354): its local spawn reports the CLI's pid and exit through these.
       onProcessSpawned: (pid) => {
         this.pid = pid;
       },

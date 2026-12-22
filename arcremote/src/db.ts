@@ -12,6 +12,7 @@ import V2 from '../migrations/0001_create_claude_usage_samples.sql' with { type:
 import V3 from '../migrations/0002_create_task_events.sql' with { type: 'text' };
 import V4 from '../migrations/0003_add_web_sessions_turn_open.sql' with { type: 'text' };
 import V5 from '../migrations/0004_add_web_sessions_effort.sql' with { type: 'text' };
+import { sdkClaudeCodeVersion } from './claude-bin';
 import * as schema from './schema';
 import { claudeUsageSamples, meta, projects, taskEvents, thinkingSummaries, webSessions } from './schema';
 
@@ -84,14 +85,18 @@ export function getOrCreateMachineId(db: ArcremoteDb, configured: string | undef
 
 const KNOWN_MODELS_KEY = 'known_models';
 
-/** The model list the last Claude Code process reported; empty until one has started. */
+/** The model list the last Claude Code process reported; empty until one has started, and after Claude Code changes version, since aliases such as `opus` then name newer models. */
 export function getKnownModels(db: ArcremoteDb): ModelInfo[] {
   const row = db.select({ value: meta.value }).from(meta).where(eq(meta.key, KNOWN_MODELS_KEY)).get();
-  return row ? (JSON.parse(row.value) as ModelInfo[]) : [];
+  if (!row) return [];
+  // arcremote 1.8.1 and earlier stored a bare array, with no version to check.
+  const stored = JSON.parse(row.value) as ModelInfo[] | { claudeCodeVersion: string; models: ModelInfo[] };
+  if (Array.isArray(stored) || stored.claudeCodeVersion !== sdkClaudeCodeVersion) return [];
+  return stored.models;
 }
 
 export function putKnownModels(db: ArcremoteDb, models: ModelInfo[]): void {
-  putMetaJson(db, KNOWN_MODELS_KEY, models);
+  putMetaJson(db, KNOWN_MODELS_KEY, { claudeCodeVersion: sdkClaudeCodeVersion, models });
 }
 
 const KNOWN_TERMINAL_COMMANDS_KEY = 'known_terminal_commands';
