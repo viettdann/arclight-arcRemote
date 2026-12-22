@@ -404,16 +404,20 @@ const STATUS_PATH_FIELD = { '1': 8, '2': 9, u: 10 } as const;
 
 export async function gitStatus(cwd: string, signal?: AbortSignal): Promise<GitStatusResponse> {
   const repo = await openRepo(cwd, signal);
-  const out = await gitOut([...repo.guard, 'status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all'], {
-    cwd: repo.root,
-    signal,
-  });
+  const [out, prefix] = await Promise.all([
+    gitOut([...repo.guard, 'status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all'], {
+      cwd: repo.root,
+      signal,
+    }),
+    gitOut(['rev-parse', '--show-prefix'], { cwd, signal }),
+  ]);
   const status: GitStatusResponse = {
     branch: '',
     upstream: null,
     ahead: 0,
     behind: 0,
     remoteUrl: repo.originUrl,
+    prefix: prefix.replace(/\r?\n$/, ''),
     files: [],
   };
   const records = out.split('\0');

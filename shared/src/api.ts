@@ -392,7 +392,9 @@ export const GitStatusResponse = z.object({
   behind: z.number(),
   /** `origin`'s URL, null when there is none; absent from arcremote before 1.2.0. */
   remoteUrl: z.string().nullable().optional(),
-  /** `index` and `worktree` are the porcelain v2 XY letters: `.` unchanged, `?` untracked. */
+  /** The project folder's path from the repository root, `''` or ending in `/`; absent from arcremote before 1.8.3. */
+  prefix: z.string().optional(),
+  /** `path` is from the repository root; `index` and `worktree` are the porcelain v2 XY letters: `.` unchanged, `?` untracked. */
   files: z.array(z.object({ path: z.string(), index: z.string(), worktree: z.string() })),
 });
 export type GitStatusResponse = z.infer<typeof GitStatusResponse>;

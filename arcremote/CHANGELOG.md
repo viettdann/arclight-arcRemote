@@ -6,6 +6,7 @@
 
 - `GET /projects/:pid/sessions/:sid/events?imageRefs=1` and `GET …/history?imageRefs=1` send each PNG, JPEG, WebP or GIF as `{ type: 'ref', message, index }` instead of inline base64, and cut `tool_use_result` to its patch. `GET /projects/:pid/sessions/:sid/images/:message/:index` returns the image, cacheable for good; one that is gone answers `image_not_found`.
 - `GET /projects/:pid/sessions/:sid/events?tail=1` replays about the last 128 KB of a longer conversation, with the session's current state, and names the first event it sent in `reset.earlierBefore`. `GET /projects/:pid/sessions/:sid/events/earlier?before=<earlierBefore>` returns `{ events }`, everything before it with images as references; it answers `events_gone` once a compaction or a new log replaced them.
+- `GET /projects/:pid/git/status` returns `prefix`, the project folder's path from the repository root, so the file browser can mark changed files.
 
 ### Changed
 

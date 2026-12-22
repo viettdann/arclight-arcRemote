@@ -204,6 +204,19 @@ test('a repository that configures a filter program is refused before git can ru
   expect(existsSync(marker)).toBe(false);
 });
 
+test('status of a project in a subfolder names that folder and keeps paths from the repository root', async () => {
+  const dir = repo();
+  mkdirSync(join(dir, 'packages/app'), { recursive: true });
+  writeFileSync(join(dir, 'a.txt'), 'a changed\n');
+  writeFileSync(join(dir, 'packages/app/a.txt'), 'new\n');
+
+  const status = await gitStatus(join(dir, 'packages/app'));
+
+  expect(status.prefix).toBe('packages/app/');
+  expect(status.files.map((file) => file.path)).toEqual(['a.txt', 'packages/app/a.txt']);
+  expect((await gitStatus(dir)).prefix).toBe('');
+});
+
 test('amending with no files rewrites the message and leaves a staged file out of the commit', async () => {
   const dir = repo();
   writeFileSync(join(dir, 'b.txt'), 'b changed\n');

@@ -19,12 +19,22 @@ import {
   WrapTextIcon,
   XIcon,
 } from 'lucide-react';
-import { createContext, type ReactNode, useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { type Components, defaultRehypePlugins, Streamdown } from 'streamdown';
 import {
   ApiError,
   downloadProjectPath,
   errorMessage,
+  gitStatus,
   listMachines,
   listProjectDir,
   listProjects,
@@ -38,6 +48,7 @@ import { CodeBlock, CodeBlockContent } from '@/components/ui/code-block';
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from '@/components/ui/toast';
+import { type GitMark, gitMarksByPath } from '@/lib/git-marks';
 import { cn } from '@/lib/utils';
 
 const ROW_CLASS =
@@ -58,6 +69,17 @@ const LANGUAGE_ALIASES: Record<string, string> = {
   mjs: 'javascript',
   mts: 'typescript',
   patch: 'diff',
+};
+
+const GIT_MARK_STYLE: Record<GitMark, { text: string; dot: string; file: string; dir: string }> = {
+  new: { text: 'text-success', dot: 'bg-success', file: 'New file', dir: 'Contains new files' },
+  modified: { text: 'text-warning', dot: 'bg-warning', file: 'Modified', dir: 'Contains changes' },
+  conflict: {
+    text: 'text-destructive',
+    dot: 'bg-destructive',
+    file: 'Merge conflict',
+    dir: 'Contains merge conflicts',
+  },
 };
 
 type ViewKind = 'image' | 'markdown' | 'text';
@@ -200,6 +222,14 @@ function FilePanel({
   const projects = useQuery({ queryKey: qk.projects(machineId), queryFn: () => listProjects(machineId) });
   const project = projects.data?.find((entry) => entry.id === projectId);
 
+  // Only decorates the tree: a folder outside git, or a failed status, shows it unmarked.
+  const git = useQuery({
+    queryKey: qk.gitStatus(machineId, projectId),
+    queryFn: () => gitStatus(machineId, projectId),
+    enabled: open && !outdated,
+  });
+  const gitMarks = useMemo(() => gitMarksByPath(git.isError ? undefined : git.data), [git.isError, git.data]);
+
   const toggle = useCallback((path: string) => {
     setExpanded((prev) => {
       const next = new Set(prev);
@@ -213,9 +243,10 @@ function FilePanel({
   }, []);
   const refresh = () => {
     setRevision((value) => value + 1);
-    return queryClient.invalidateQueries({ queryKey: qk.files(machineId, projectId) });
+    void queryClient.invalidateQueries({ queryKey: qk.gitStatus(machineId, projectId) });
+    void queryClient.invalidateQueries({ queryKey: qk.files(machineId, projectId) });
   };
-  const refreshing = useIsFetching({ queryKey: qk.files(machineId, projectId) }) > 0;
+  const refreshing = useIsFetching({ queryKey: qk.files(machineId, projectId) }) > 0 || git.isFetching;
   const kind = openPath === null ? null : viewKindOf(openPath);
 
   return (
@@ -335,6 +366,7 @@ function FilePanel({
                 enabled={open}
                 downloadable={downloadable}
                 expanded={expanded}
+                gitMarks={gitMarks}
                 selected={openPath}
                 onToggle={toggle}
                 onOpenFile={openFile}
@@ -383,6 +415,7 @@ function DirRows({
   enabled,
   downloadable,
   expanded,
+  gitMarks,
   selected,
   onToggle,
   onOpenFile,
@@ -394,6 +427,7 @@ function DirRows({
   enabled: boolean;
   downloadable: boolean;
   expanded: ReadonlySet<string>;
+  gitMarks: ReadonlyMap<string, GitMark>;
   selected: string | null;
   onToggle: (path: string) => void;
   onOpenFile: (path: string) => void;
@@ -428,6 +462,7 @@ function DirRows({
     <ul className="flex min-w-0 flex-col">
       {dir.data.entries.map((entry) => {
         const entryPath = joinPath(path, entry.name);
+        const mark = gitMarks.get(entryPath);
         if (entry.kind === 'dir') {
           const isOpen = expanded.has(entryPath);
           return (
@@ -442,7 +477,10 @@ function DirRows({
                   ) : (
                     <FolderIcon className="size-4 shrink-0 text-muted-foreground" />
                   )}
-                  <span className="min-w-0 flex-1 wrap-anywhere">{entry.name}</span>
+                  <span className={cn('min-w-0 flex-1 wrap-anywhere', mark && GIT_MARK_STYLE[mark].text)}>
+                    {entry.name}
+                  </span>
+                  {mark ? <GitMarkDot mark={mark} title={GIT_MARK_STYLE[mark].dir} /> : null}
                 </button>
                 {downloadable ? (
                   <DownloadButton
@@ -468,6 +506,7 @@ function DirRows({
                   enabled={enabled}
                   downloadable={downloadable}
                   expanded={expanded}
+                  gitMarks={gitMarks}
                   selected={selected}
                   onToggle={onToggle}
                   onOpenFile={onOpenFile}
@@ -480,6 +519,7 @@ function DirRows({
           <li key={entry.name} className="min-w-0">
             <FileRow
               entry={entry}
+              mark={mark}
               depth={depth}
               selected={selected === entryPath}
               onOpen={() => onOpenFile(entryPath)}
@@ -508,14 +548,20 @@ function DirRows({
   );
 }
 
+function GitMarkDot({ mark, title }: { mark: GitMark; title: string }) {
+  return <span className={cn('size-2 shrink-0 rounded-full', GIT_MARK_STYLE[mark].dot)} title={title} />;
+}
+
 function FileRow({
   entry,
+  mark,
   depth,
   selected,
   onOpen,
   download,
 }: {
   entry: ProjectFileEntry;
+  mark: GitMark | undefined;
   depth: number;
   selected: boolean;
   onOpen: () => void;
@@ -530,10 +576,11 @@ function FileRow({
       ) : (
         <EntryIcon name={entry.name} />
       )}
-      <span className="min-w-0 flex-1 wrap-anywhere">{entry.name}</span>
+      <span className={cn('min-w-0 flex-1 wrap-anywhere', mark && GIT_MARK_STYLE[mark].text)}>{entry.name}</span>
       {entry.kind === 'file' ? (
         <span className="shrink-0 text-muted-foreground text-xs tabular-nums">{formatSize(entry.size)}</span>
       ) : null}
+      {mark ? <GitMarkDot mark={mark} title={GIT_MARK_STYLE[mark].file} /> : null}
     </>
   );
   if (entry.kind === 'other') {
