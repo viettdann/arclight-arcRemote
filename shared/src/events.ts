@@ -31,13 +31,19 @@ export type LogEventBody =
   | { type: 'request'; request: PendingRequest }
   | { type: 'request_resolved'; requestId: string; outcome: RequestOutcome }
   | { type: 'mcp_failures'; servers: McpServerFailure[] }
-  | { type: 'reset' };
+  /** `earlierBefore` is the frame id of the first replayed event when the replay leaves out the ones before it. */
+  | { type: 'reset'; earlierBefore?: string };
 
 export type LogEvent = { seq: number } & LogEventBody;
 
 /** `GET ROUTES.machine.historyBefore`: the transcript between a compaction and the one before it, which the event log leaves out. */
 export interface HistoryBeforeResponse {
   messages: SessionMessage[];
+}
+
+/** `GET ROUTES.machine.earlierEvents`: every stored event before the one `reset.earlierBefore` names. */
+export interface EarlierEventsResponse {
+  events: LogEvent[];
 }
 
 /** The SSE frame id: `<epoch>:<seq>`. */

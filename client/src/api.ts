@@ -20,6 +20,8 @@ import {
   type GitRemoteResponse,
   type GitStatusResponse,
   type EffortLevel,
+  IMAGE_REFS_PARAM,
+  LAST_EVENT_ID_PARAM,
   type MachineInfo,
   type MachineStatus,
   type MentionsResponse,
@@ -38,10 +40,12 @@ import {
   type SetEffortResponse,
   type SetModelResponse,
   type SetPermissionModeResponse,
+  TAIL_PARAM,
   type UpdateMachineRequest,
   type UpdateResponse,
 } from '@arcremote/shared/api';
-import type { HistoryBeforeResponse } from '@arcremote/shared/events';
+import type { EarlierEventsResponse, HistoryBeforeResponse } from '@arcremote/shared/events';
+import type { ImageRef } from '@arcremote/shared/session-reducer';
 
 export class ApiError extends Error {
   readonly code: string;
@@ -133,6 +137,8 @@ export const qk = {
   sessions: (machineId: string, projectId: string) => ['machine', machineId, 'project', projectId, 'sessions'] as const,
   context: (machineId: string, projectId: string, sessionId: string) =>
     ['machine', machineId, 'project', projectId, 'session', sessionId, 'context'] as const,
+  earlierEvents: (machineId: string, projectId: string, sessionId: string, before: string | null) =>
+    ['machine', machineId, 'project', projectId, 'session', sessionId, 'earlierEvents', before] as const,
   mentions: (machineId: string, projectId: string, q: string) =>
     ['machine', machineId, 'project', projectId, 'mentions', q] as const,
   commands: (machineId: string, projectId: string) => ['machine', machineId, 'project', projectId, 'commands'] as const,
@@ -264,9 +270,20 @@ export const resolveRequest = (
 ) => api<OkResponse>(machinePath(m, M.request(pid, sid, requestId)), { method: 'POST', body });
 
 /** The SSE endpoint; opened with `EventSource`, which resumes by `Last-Event-ID` on its own. */
-export const eventsUrl = (m: string, pid: string, sid: string) => machinePath(m, M.events(pid, sid));
+export const eventsUrl = (m: string, pid: string, sid: string, lastEventId?: string) =>
+  withQuery(machinePath(m, M.events(pid, sid)), {
+    [IMAGE_REFS_PARAM]: '1',
+    [TAIL_PARAM]: '1',
+    [LAST_EVENT_ID_PARAM]: lastEventId,
+  });
 export const getHistoryBefore = (m: string, pid: string, sid: string, before: string) =>
-  api<HistoryBeforeResponse>(withQuery(machinePath(m, M.historyBefore(pid, sid)), { before }));
+  api<HistoryBeforeResponse>(withQuery(machinePath(m, M.historyBefore(pid, sid)), { before, [IMAGE_REFS_PARAM]: '1' }));
+/** The events a tail replay left out; `before` is its `reset.earlierBefore`. */
+export const getEarlierEvents = (m: string, pid: string, sid: string, before: string, signal?: AbortSignal) =>
+  api<EarlierEventsResponse>(withQuery(machinePath(m, M.earlierEvents(pid, sid)), { before }), { signal });
+/** For an `<img src>`: an image the machine sent as a reference. */
+export const sessionImageUrl = (m: string, pid: string, sid: string, image: ImageRef) =>
+  machinePath(m, M.sessionImage(pid, sid, image.message, image.index));
 
 export const listCommands = (m: string, pid: string) => api<CommandsResponse>(machinePath(m, M.commands(pid)));
 export const listMentions = (m: string, pid: string, q: string, signal?: AbortSignal) =>

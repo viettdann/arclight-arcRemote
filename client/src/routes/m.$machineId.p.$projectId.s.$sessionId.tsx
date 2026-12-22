@@ -1,7 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ApiError, errorMessage, listProjects, listSessions, qk } from '@/api';
+import type { ImageRef } from '@arcremote/shared/session-reducer';
+import { ApiError, errorMessage, listProjects, listSessions, qk, sessionImageUrl } from '@/api';
+import { ImageUrlContext } from '@/components/chat/blocks';
 import { Composer } from '@/components/chat/composer';
 import { RequestCard } from '@/components/chat/request-card';
 import { taskEntries } from '@/components/chat/task-entries';
@@ -14,7 +16,7 @@ import { PageHeader } from '@/components/page-header';
 import { SessionActions } from '@/components/session-actions';
 import { Button } from '@/components/ui/button';
 import { useProjectCommands } from '@/hooks/use-project-commands';
-import { useEarlierHistory } from '@/session/use-earlier-history';
+import { useEarlierEvents, useEarlierHistory } from '@/session/use-earlier-history';
 import { useSessionStream } from '@/session/use-session-stream';
 
 export const Route = createFileRoute('/m/$machineId/p/$projectId/s/$sessionId')({
@@ -31,7 +33,8 @@ function SessionChat({ machineId, projectId, sessionId }: { machineId: string; p
   const navigate = useNavigate();
   const stream = useSessionStream(machineId, projectId, sessionId);
   const { connection, loaded } = stream;
-  const { state, earlier } = useEarlierHistory(machineId, projectId, sessionId, stream.state);
+  const { state: full, rest } = useEarlierEvents(machineId, projectId, sessionId, stream.state);
+  const { state, earlier } = useEarlierHistory(machineId, projectId, sessionId, full);
   const sessions = useQuery({
     queryKey: qk.sessions(machineId, projectId),
     queryFn: () => listSessions(machineId, projectId),
@@ -71,6 +74,11 @@ function SessionChat({ machineId, projectId, sessionId }: { machineId: string; p
     setSelection((prev) => ({ key, nonce: (prev?.nonce ?? 0) + 1 }));
     setTasksOpen(true);
   }, []);
+
+  const imageUrl = useCallback(
+    (image: ImageRef) => sessionImageUrl(machineId, projectId, sessionId, image),
+    [machineId, projectId, sessionId],
+  );
 
   return (
     // A fixed height, not `flex-1`: the layout around the outlet grows with its content, and the transcript must scroll inside.
@@ -116,64 +124,67 @@ function SessionChat({ machineId, projectId, sessionId }: { machineId: string; p
           }
         />
       ) : (
-        <OpenTaskContext value={openTask}>
-          <Transcript
-            state={state}
-            connection={connection}
-            loaded={loaded}
-            commands={commands}
-            projectPath={projectPath}
-            tasks={entries}
-            earlier={earlier}
-          >
-            <TasksSheet
-              machineId={machineId}
-              projectId={projectId}
-              sessionId={sessionId}
-              entries={entries}
-              open={tasksOpen}
-              onOpenChange={setTasksOpen}
-              selection={selection}
-            />
-          </Transcript>
-          {session && (hasTasks || requests.length > 0) ? (
-            // An open question card caps its own height and keeps its footer in view, so the panel only gives way to the transcript.
-            <div className="max-h-[35dvh] shrink-0 overflow-y-auto overscroll-contain px-3 pt-2 has-data-question-open:flex has-data-question-open:max-h-none has-data-question-open:min-h-0 has-data-question-open:shrink has-data-question-open:flex-col">
-              <div className="mx-auto flex min-h-0 w-full max-w-3xl min-w-0 flex-col gap-2">
-                <TasksPanel machineId={machineId} projectId={projectId} sessionId={sessionId} tasks={state.tasks} />
-                {requests.map((request) => (
-                  <RequestCard
-                    key={request.requestId}
-                    machineId={machineId}
-                    projectId={projectId}
-                    sessionId={sessionId}
-                    request={request}
-                  />
-                ))}
-              </div>
-            </div>
-          ) : null}
-          {session ? (
-            <Composer
-              machineId={machineId}
-              projectId={projectId}
-              sessionId={sessionId}
+        <ImageUrlContext value={imageUrl}>
+          <OpenTaskContext value={openTask}>
+            <Transcript
               state={state}
-              local={session.kind === 'local'}
-              onForked={openSession}
-            />
-          ) : sessions.isError ? (
-            // Whether the session takes messages is not known without the list, so the input waits for it.
-            <div className="flex shrink-0 flex-wrap items-center justify-center gap-3 border-t px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-              <p role="alert" className="min-w-0 text-destructive text-sm">
-                {errorMessage(sessions.error)}
-              </p>
-              <Button variant="outline" className="h-10 px-4" onClick={() => sessions.refetch()}>
-                Retry
-              </Button>
-            </div>
-          ) : null}
-        </OpenTaskContext>
+              connection={connection}
+              loaded={loaded}
+              commands={commands}
+              projectPath={projectPath}
+              tasks={entries}
+              earlier={earlier}
+              rest={rest}
+            >
+              <TasksSheet
+                machineId={machineId}
+                projectId={projectId}
+                sessionId={sessionId}
+                entries={entries}
+                open={tasksOpen}
+                onOpenChange={setTasksOpen}
+                selection={selection}
+              />
+            </Transcript>
+            {session && (hasTasks || requests.length > 0) ? (
+              // An open question card caps its own height and keeps its footer in view, so the panel only gives way to the transcript.
+              <div className="max-h-[35dvh] shrink-0 overflow-y-auto overscroll-contain px-3 pt-2 has-data-question-open:flex has-data-question-open:max-h-none has-data-question-open:min-h-0 has-data-question-open:shrink has-data-question-open:flex-col">
+                <div className="mx-auto flex min-h-0 w-full max-w-3xl min-w-0 flex-col gap-2">
+                  <TasksPanel machineId={machineId} projectId={projectId} sessionId={sessionId} tasks={state.tasks} />
+                  {requests.map((request) => (
+                    <RequestCard
+                      key={request.requestId}
+                      machineId={machineId}
+                      projectId={projectId}
+                      sessionId={sessionId}
+                      request={request}
+                    />
+                  ))}
+                </div>
+              </div>
+            ) : null}
+            {session ? (
+              <Composer
+                machineId={machineId}
+                projectId={projectId}
+                sessionId={sessionId}
+                state={state}
+                local={session.kind === 'local'}
+                onForked={openSession}
+              />
+            ) : sessions.isError ? (
+              // Whether the session takes messages is not known without the list, so the input waits for it.
+              <div className="flex shrink-0 flex-wrap items-center justify-center gap-3 border-t px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+                <p role="alert" className="min-w-0 text-destructive text-sm">
+                  {errorMessage(sessions.error)}
+                </p>
+                <Button variant="outline" className="h-10 px-4" onClick={() => sessions.refetch()}>
+                  Retry
+                </Button>
+              </div>
+            ) : null}
+          </OpenTaskContext>
+        </ImageUrlContext>
       )}
     </div>
   );

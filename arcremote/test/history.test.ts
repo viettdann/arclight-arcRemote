@@ -6,7 +6,8 @@ import type { SessionMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { LogEvent } from '@arcremote/shared/events';
 import { initialSessionState, reduceSession, type SessionState } from '@arcremote/shared/session-reducer';
 import { openDb, putTaskEvent, type TaskEventMessage } from '../src/db';
-import { loadHistory, loadHistoryBefore } from '../src/session/history';
+import { loadHistory, loadHistoryBefore, readStoredEntry, sdkHistoryReaders } from '../src/session/history';
+import { imageAt } from '../src/session/image-refs';
 
 const SID = '22222222-2222-4222-8222-222222222222';
 const DIR = '/project';
@@ -49,10 +50,13 @@ function writeSession(): void {
   process.env.CLAUDE_CONFIG_DIR = config;
   const project = join(config, 'projects', '-project');
   const text = (value: string) => [{ type: 'text', text: value }];
+  const image = (data: string) => ({ type: 'image', source: { type: 'base64', media_type: 'image/png', data } });
   const main = [
     user('u1', null, 'first question'),
     assistant('a1', 'u1', [{ type: 'tool_use', id: 'toolu_early', name: 'Agent', input: {} }]),
-    user('r1', 'a1', [{ type: 'tool_result', tool_use_id: 'toolu_early', content: 'agent done' }]),
+    user('r1', 'a1', [
+      { type: 'tool_result', tool_use_id: 'toolu_early', content: [text('agent done')[0], image('MAIN')] },
+    ]),
     assistant('a2', 'r1', text('first answer')),
     // The first compaction names a system entry as its logical parent.
     entry('system', 's1', 'a2', { subtype: 'stop_hook_summary', hookCount: 0, hookInfos: [] }),
@@ -69,7 +73,7 @@ function writeSession(): void {
   writeFileSync(join(project, `${SID}.jsonl`), `${main.map((e) => JSON.stringify(e)).join('\n')}\n`);
   const agent = (id: string, toolUseId: string, said: string) => {
     const lines = [
-      { ...user(`${id}-u`, null, 'go'), isSidechain: true, agentId: id },
+      { ...user(`${id}-u`, null, [...text('go'), image(id)]), isSidechain: true, agentId: id },
       { ...assistant(`${id}-a`, `${id}-u`, text(said)), isSidechain: true, agentId: id },
     ];
     writeFileSync(join(project, SID, 'subagents', `agent-${id}.jsonl`), lines.map((e) => JSON.stringify(e)).join('\n'));
@@ -143,4 +147,12 @@ test('a stretch is not read before an id that names no compaction', async () => 
   const db = openDb(':memory:');
   expect(await loadHistoryBefore(db, SID, DIR, 'u4')).toBeNull();
   expect(await loadHistoryBefore(db, SID, DIR, 'missing')).toBeNull();
+});
+
+test('an image from before a compaction, or inside a subagent, is found in the stored transcript', async () => {
+  writeSession();
+  const stored = async (uuid: string) => imageAt(await readStoredEntry(SID, DIR, uuid, sdkHistoryReaders), 0);
+  expect(await stored('r1')).toEqual({ mediaType: 'image/png', data: 'MAIN' });
+  expect(await stored('early-u')).toEqual({ mediaType: 'image/png', data: 'early' });
+  expect(await stored('missing')).toBeNull();
 });

@@ -7,9 +7,9 @@ import {
   type ToolResult,
   type TranscriptItem,
 } from '@arcremote/shared/session-reducer';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { useCallback, useMemo, useState } from 'react';
-import { errorMessage, getHistoryBefore } from '@/api';
+import { errorMessage, getEarlierEvents, getHistoryBefore, qk } from '@/api';
 
 /** The control on the compaction marker that loads the transcript before it. */
 export interface EarlierHistory {
@@ -32,6 +32,57 @@ interface Loaded {
 
 function mainHead(items: TranscriptItem[]): TranscriptItem | undefined {
   return items.find((item) => item.parentToolUseId === null);
+}
+
+/** What the stream left out of a tail replay, read as soon as the tail is there. */
+export interface EarlierEvents {
+  loading: boolean;
+  error: string | null;
+  retry: () => void;
+}
+
+/** The streamed state with the events before its tail in front, once they have arrived. */
+export function useEarlierEvents(
+  machineId: string,
+  projectId: string,
+  sessionId: string,
+  stream: SessionState,
+): { state: SessionState; rest: EarlierEvents } {
+  const before = stream.earlierBefore;
+  const { data, isFetching, error, refetch } = useQuery({
+    queryKey: qk.earlierEvents(machineId, projectId, sessionId, before),
+    queryFn: async ({ signal }) => {
+      const { events } = await getEarlierEvents(machineId, projectId, sessionId, before ?? '', signal);
+      const { items, toolResults, taskRuns, advisorModel } = reduceSessionBatch(initialSessionState, events);
+      return { items, toolResults, taskRuns, advisorModel };
+    },
+    enabled: before !== null,
+    staleTime: Number.POSITIVE_INFINITY,
+    gcTime: 0,
+    structuralSharing: false,
+  });
+  const state = useMemo(
+    () =>
+      data === undefined
+        ? stream
+        : {
+            ...stream,
+            items: [...data.items, ...stream.items],
+            toolResults: { ...data.toolResults, ...stream.toolResults },
+            taskRuns: { ...data.taskRuns, ...stream.taskRuns },
+            advisorModel: stream.advisorModel ?? data.advisorModel,
+          },
+    [stream, data],
+  );
+  const rest = useMemo(
+    () => ({
+      loading: isFetching && data === undefined,
+      error: error === null ? null : errorMessage(error),
+      retry: () => void refetch(),
+    }),
+    [isFetching, data, error, refetch],
+  );
+  return { state, rest };
 }
 
 /** The streamed state with the stretches read before its first compaction on demand, since the event log starts at the last one. */
@@ -69,10 +120,13 @@ export function useEarlierHistory(
           prev?.anchor === anchor ? prev : { anchor, items: [], toolResults: {}, taskRuns: {}, ended: false };
         // A stretch read for a top the transcript no longer has would go in the wrong place.
         if ((mainHead(base.items)?.id ?? anchor) !== before) return prev;
-        if (mainHead(stretch.items) === undefined) return { ...base, ended: true };
+        // A prompt still unanswered when the compaction ran is in the stream after the marker and can also be stored before it.
+        const shown = new Set([...base.items, ...stream.items].map((item) => item.id));
+        const items = stretch.items.filter((item) => !shown.has(item.id));
+        if (mainHead(items) === undefined) return { ...base, ended: true };
         return {
           anchor,
-          items: [...stretch.items, ...base.items],
+          items: [...items, ...base.items],
           toolResults: { ...stretch.toolResults, ...base.toolResults },
           taskRuns: { ...stretch.taskRuns, ...base.taskRuns },
           ended: false,

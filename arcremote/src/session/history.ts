@@ -42,6 +42,24 @@ function withCompaction(message: SessionMessage, boundary: SessionStoreEntry): S
   } as SessionMessage;
 }
 
+/** The stored entry with this uuid, in the session's own transcript or one of its subagents'. */
+export async function readStoredEntry(
+  sessionId: string,
+  dir: string,
+  uuid: string,
+  read: HistoryReaders,
+): Promise<SessionStoreEntry | undefined> {
+  let found: SessionStoreEntry | undefined;
+  const find: SessionStore = {
+    append: async (_key, batch) => {
+      found ??= batch.find((entry) => entry.uuid === uuid);
+    },
+    load: async () => null,
+  };
+  await read.importSessionToStore(sessionId, find, { dir });
+  return found;
+}
+
 async function readEntries(sessionId: string, dir: string, read: HistoryReaders): Promise<SessionStoreEntry[]> {
   const entries: SessionStoreEntry[] = [];
   const collect: SessionStore = {
@@ -142,14 +160,14 @@ function toolUseIds(messages: SessionMessage[]): Set<string> {
   return ids;
 }
 
-/** The stretch with saved thinking summaries, then the messages of each subagent reached from its calls, and every call made in them. */
+/** The stretch with saved thinking summaries, the messages of each subagent reached from its calls, and every call made in either. */
 async function withSubagents(
   db: ArcremoteDb,
   sessionId: string,
   dir: string,
   stretch: SessionMessage[],
   read: HistoryReaders,
-): Promise<{ messages: SessionMessage[]; calls: Set<string> }> {
+): Promise<{ main: SessionMessage[]; nested: SessionMessage[]; calls: Set<string> }> {
   const main = overlayThinking(stretch, listThinkingSummaries(db, sessionId));
   const agentIds = await read.listSubagents(sessionId, { dir });
   let pending = (
@@ -170,7 +188,7 @@ async function withSubagents(
     calls = toolUseIds(reached);
     for (const call of calls) allCalls.add(call);
   }
-  return { messages: [...main, ...nested], calls: allCalls };
+  return { main, nested, calls: allCalls };
 }
 
 /** The last `task_*` messages seen of each task started by one of `calls`, plus, with `unjoined`, those of tasks no call started. */
@@ -194,8 +212,9 @@ export async function loadHistory(
   read: HistoryReaders = sdkHistoryReaders,
 ): Promise<SessionMessage[]> {
   const stretch = await loadLastStretch(sessionId, dir, read);
-  const { messages, calls } = await withSubagents(db, sessionId, dir, stretch, read);
-  return [...messages, ...taskMessages(db, sessionId, calls, true)];
+  const { main, nested, calls } = await withSubagents(db, sessionId, dir, stretch, read);
+  // The main thread goes last, so the end of the log is the end of the conversation for a viewer that loads that part first.
+  return [...nested, ...taskMessages(db, sessionId, calls, true), ...main];
 }
 
 /** The transcript between the compaction `boundaryUuid` and the one before it, with its subagents and tasks; null when that compaction is not found. */
@@ -208,6 +227,6 @@ export async function loadHistoryBefore(
 ): Promise<SessionMessage[] | null> {
   const stretch = await loadStretchBefore(sessionId, dir, boundaryUuid, read);
   if (stretch === null) return null;
-  const { messages, calls } = await withSubagents(db, sessionId, dir, stretch, read);
-  return [...messages, ...taskMessages(db, sessionId, calls, false)];
+  const { main, nested, calls } = await withSubagents(db, sessionId, dir, stretch, read);
+  return [...main, ...nested, ...taskMessages(db, sessionId, calls, false)];
 }

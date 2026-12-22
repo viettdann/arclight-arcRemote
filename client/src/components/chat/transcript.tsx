@@ -13,7 +13,7 @@ import {
   useMessageScroller,
 } from '@/components/ui/message-scroller';
 import { Skeleton } from '@/components/ui/skeleton';
-import type { EarlierHistory } from '@/session/use-earlier-history';
+import type { EarlierEvents, EarlierHistory } from '@/session/use-earlier-history';
 import type { StreamConnection } from '@/session/use-session-stream';
 import {
   ActivityGroup,
@@ -47,8 +47,10 @@ interface Index {
   items: Map<string, TranscriptItem[]>;
 }
 
-function indexItems(items: TranscriptItem[]): Index {
+function indexItems(items: TranscriptItem[], taskRuns: SessionState['taskRuns']): Index {
   const toolIds = new Set<string>();
+  // A background task can outlive a compaction that put its call in the part not loaded; its run still names the call.
+  for (const run of Object.values(taskRuns)) if (run.toolUseId) toolIds.add(run.toolUseId);
   for (const item of items) if (item.kind === 'tool') toolIds.add(item.toolUseId);
   const byScope = new Map<string, TranscriptItem[]>([[MAIN, []]]);
   for (const item of items) {
@@ -190,14 +192,25 @@ const EntryRow = memo(function EntryRow({ id, ...props }: EntryBlockProps & { id
 const FOLLOW_EDGE_PX = 8;
 
 /** `lastUserId` is the newest user message: a new one jumps to the end and resumes following, wherever the view was. */
-function FollowingViewport({ lastUserId, children }: { lastUserId: string | undefined; children: ReactNode }) {
+function FollowingViewport({
+  lastUserId,
+  answered,
+  children,
+}: {
+  lastUserId: string | undefined;
+  /** Whether anything on the main thread follows that message. */
+  answered: boolean;
+  children: ReactNode;
+}) {
   const { scrollToEnd } = useMessageScroller();
   const seenUserId = useRef(lastUserId);
   useEffect(() => {
     if (seenUserId.current === lastUserId) return;
+    // The first one known, with replies below it, came with the earlier messages, loaded above whatever is being read.
+    const sent = seenUserId.current !== undefined || !answered;
     seenUserId.current = lastUserId;
-    scrollToEnd();
-  }, [lastUserId, scrollToEnd]);
+    if (sent) scrollToEnd();
+  }, [lastUserId, answered, scrollToEnd]);
   // Any wheel or touch stops the scroller following; one that leaves the view at the end may scroll nothing, so no scroll event would resume it.
   const resumeAtEnd = (event: { currentTarget: HTMLDivElement }) => {
     const viewport = event.currentTarget;
@@ -286,6 +299,8 @@ export interface TranscriptProps {
   tasks: TaskEntry[];
   /** Loads the transcript before the compaction at its top. */
   earlier?: EarlierHistory;
+  /** The state of reading what comes before the part of the conversation shown first. */
+  rest?: EarlierEvents;
   /** Rendered where a subagent's own rows can be drawn: the tasks sheet. */
   children?: ReactNode;
 }
@@ -298,16 +313,17 @@ export function Transcript({
   projectPath = null,
   tasks,
   earlier,
+  rest,
   children,
 }: TranscriptProps) {
-  const { items, drafts, toolResults } = state;
+  const { items, drafts, toolResults, taskRuns } = state;
   const tasksByCall = useMemo(() => new Map(tasks.map((task) => [task.key, task])), [tasks]);
   const taskNames = useMemo(
     () =>
       new Map(tasks.flatMap((task) => (task.run ? [[task.run.taskId, task.description || task.title] as const] : []))),
     [tasks],
   );
-  const index = useMemo(() => indexItems(items), [items]);
+  const index = useMemo(() => indexItems(items, taskRuns), [items, taskRuns]);
   const draftIndex = useMemo(() => indexDrafts(drafts), [drafts]);
   const live = state.state === 'running' || state.state === 'requires_action';
   const hasDrafts = draftIndex.size > 0;
@@ -392,6 +408,20 @@ export function Transcript({
       <TaskNamesContext value={taskNames}>
         <ScopeRowsContext value={scopeRows}>
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            {/* Outside the scroller, whose first row must stay in place for it to hold the view when rows are added above. */}
+            {rest?.loading ? (
+              <div className="shrink-0 px-3 py-1.5 text-center text-muted-foreground text-xs">
+                Loading earlier messages…
+              </div>
+            ) : rest !== undefined && rest.error !== null ? (
+              <button
+                type="button"
+                className="shrink-0 px-3 py-1.5 text-center text-destructive text-xs pointer-coarse:min-h-10"
+                onClick={rest.retry}
+              >
+                Could not load earlier messages: {rest.error} Tap to retry.
+              </button>
+            ) : null}
             {!loaded && connection === 'reconnecting' ? (
               <div role="status" className="flex flex-1 items-center justify-center px-6 py-10 text-center">
                 <p className="max-w-sm text-muted-foreground text-sm">Could not load the conversation. Retrying…</p>
@@ -403,7 +433,7 @@ export function Transcript({
             ) : (
               <MessageScrollerProvider autoScroll defaultScrollPosition="end">
                 <MessageScroller className="min-h-0 flex-1">
-                  <FollowingViewport lastUserId={lastUserId}>
+                  <FollowingViewport lastUserId={lastUserId} answered={mainItems.at(-1)?.id !== lastUserId}>
                     <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-3 px-3 py-4">
                       {renderScope(MAIN, live, true)}
                     </MessageScrollerContent>

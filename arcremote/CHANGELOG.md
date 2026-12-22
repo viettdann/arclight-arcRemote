@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.8.3
+
+### Added
+
+- `GET /projects/:pid/sessions/:sid/events?imageRefs=1` and `GET …/history?imageRefs=1` send each PNG, JPEG, WebP or GIF as `{ type: 'ref', message, index }` instead of inline base64, and cut `tool_use_result` to its patch. `GET /projects/:pid/sessions/:sid/images/:message/:index` returns the image, cacheable for good; one that is gone answers `image_not_found`.
+- `GET /projects/:pid/sessions/:sid/events?tail=1` replays about the last 128 KB of a longer conversation, with the session's current state, and names the first event it sent in `reset.earlierBefore`. `GET /projects/:pid/sessions/:sid/events/earlier?before=<earlierBefore>` returns `{ events }`, everything before it with images as references; it answers `events_gone` once a compaction or a new log replaced them.
+
+### Changed
+
+- A session read back from disk replays its subagents and tasks before the main thread instead of after it.
+
+### Fixed
+
+- A session compacted while its Claude Code process is running replays from that compaction on, as one read back from disk already did, instead of sending everything before it again on every open. Kept messages, messages still waiting for an answer, open requests, running tasks and the session's settings stay in the replay; a viewer that was disconnected across the compaction gets a `reset` first. Read the earlier part with `GET /projects/:pid/sessions/:sid/history`.
+
 ## 1.8.2
 
 ### Added

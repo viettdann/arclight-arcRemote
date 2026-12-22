@@ -616,6 +616,7 @@ export class LiveSession {
       case 'system':
         this.onSystem(message);
         this.log.append({ type: 'sdk', message });
+        if (message.subtype === 'compact_boundary') this.log.startAtCompaction(message);
         return;
       case 'rate_limit_event':
         this.onRateLimit(message.rate_limit_info);

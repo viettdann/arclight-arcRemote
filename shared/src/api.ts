@@ -61,6 +61,9 @@ export const ROUTES = {
       `/projects/${seg(pid)}/sessions/${seg(sid)}/requests/${seg(requestId)}`,
     events: (pid: string, sid: string) => `/projects/${seg(pid)}/sessions/${seg(sid)}/events`,
     historyBefore: (pid: string, sid: string) => `/projects/${seg(pid)}/sessions/${seg(sid)}/history`,
+    earlierEvents: (pid: string, sid: string) => `/projects/${seg(pid)}/sessions/${seg(sid)}/events/earlier`,
+    sessionImage: (pid: string, sid: string, message: string, index: number) =>
+      `/projects/${seg(pid)}/sessions/${seg(sid)}/images/${seg(message)}/${index}`,
   },
 } as const;
 
@@ -75,6 +78,10 @@ export const STREAM_PING = 'stream_ping';
 export const STREAM_RETRY_MS = 1000;
 /** Query parameter standing in for the `Last-Event-ID` header on a session stream the client reopens itself; the header wins when both are sent. */
 export const LAST_EVENT_ID_PARAM = 'lastEventId';
+/** Query parameter set to `1` by a client that loads images by `ref` source instead of getting them inline; an older arcremote ignores it. */
+export const IMAGE_REFS_PARAM = 'imageRefs';
+/** Query parameter set to `1` on a session stream by a client that reads the events before `reset.earlierBefore` itself; an older arcremote ignores it. */
+export const TAIL_PARAM = 'tail';
 export type SessionsChangedData = z.infer<typeof SessionsChangedData>;
 
 /** Every error body, from the server and from a machine. */

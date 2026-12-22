@@ -109,7 +109,7 @@ function TaskDetails({ entry }: { entry: TaskEntry }) {
   const fields = isObject(entry.input) ? entry.input : {};
   const prompt = str(fields.prompt) ?? entry.run?.prompt;
   const command = entry.kind === 'shell' ? str(fields.command) : undefined;
-  const rows = scopeRows(entry.key, entry.status === 'running');
+  const rows = scopeRows(entry.run?.toolUseId ?? entry.key, entry.status === 'running');
   // A background call's result is its launch notice, so with a run its summary says what it came to instead.
   const showResult =
     entry.result !== undefined &&

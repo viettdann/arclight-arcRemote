@@ -1,4 +1,4 @@
-import { LAST_EVENT_ID_PARAM, STREAM_PING } from '@arcremote/shared/api';
+import { STREAM_PING } from '@arcremote/shared/api';
 import type { LogEvent } from '@arcremote/shared/events';
 import { initialSessionState, reduceSessionBatch, type SessionState } from '@arcremote/shared/session-reducer';
 import { useQuery } from '@tanstack/react-query';
@@ -43,7 +43,6 @@ export function useSessionStream(
   const wakeRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
-    const baseUrl = eventsUrl(machineId, projectId, sessionId);
     let current = initialSessionState;
     let queue: LogEvent[] = [];
     let frame: number | null = null;
@@ -62,8 +61,7 @@ export function useSessionStream(
     setLoaded(false);
 
     // A source the browser cannot resume (closed after an HTTP error, or dropped as stale) is reopened from the last event seen.
-    const url = () =>
-      lastEventId === '' ? baseUrl : `${baseUrl}?${new URLSearchParams({ [LAST_EVENT_ID_PARAM]: lastEventId })}`;
+    const url = () => eventsUrl(machineId, projectId, sessionId, lastEventId || undefined);
 
     // A replay delivers thousands of events in one burst: queue them, reduce and render once per frame.
     const flush = () => {

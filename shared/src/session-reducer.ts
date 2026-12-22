@@ -4,7 +4,13 @@ import { CLAUDE_USAGE_WINDOW_LABELS, EffortLevelSchema, PermissionModeSchema } f
 import type { LogEvent, McpServerFailure, PendingRequest } from './events';
 import { startupFailureText } from './startup-failure';
 
-export type TranscriptImage = { mediaType: string; data: string } | { url: string };
+export type TranscriptImage = { mediaType: string; data: string } | { url: string } | ImageRef;
+
+/** An image the machine left out of a message, by the message's uuid and its place among the message's images. */
+export interface ImageRef {
+  message: string;
+  index: number;
+}
 
 interface ItemBase {
   id: string;
@@ -101,6 +107,8 @@ export interface SessionState {
   defaultEffort: { model: string | null; level: EffortLevel } | null;
   /** The model the `advisor` tool consults; null until a message's usage names it. */
   advisorModel: string | null;
+  /** The frame id the stream's replay starts at when the events before it are left to `earlierEvents`; null when it has them all. */
+  earlierBefore: string | null;
   lastSeq: number;
   /** Per scope: the API message being delivered and how many of its blocks have arrived as `assistant` messages. */
   active: Record<string, { messageId: string; blocks: number }>;
@@ -122,6 +130,7 @@ export const initialSessionState: SessionState = {
   effort: null,
   defaultEffort: null,
   advisorModel: null,
+  earlierBefore: null,
   lastSeq: 0,
   active: {},
 };
@@ -189,12 +198,16 @@ export function draftKey(parentToolUseId: string | null, messageId: string, inde
   return `${scopeOf(parentToolUseId)}:${messageId}:${index}`;
 }
 
-function imageOf(block: Loose): TranscriptImage | null {
+export function imageOf(block: Record<string, unknown>): TranscriptImage | null {
   const source = block.source;
   if (!isObject(source)) return null;
   const data = str(source.data);
   if (source.type === 'base64' && data !== undefined) {
     return { mediaType: str(source.media_type) ?? 'image/png', data };
+  }
+  const message = str(source.message);
+  if (source.type === 'ref' && message !== undefined && typeof source.index === 'number') {
+    return { message, index: source.index };
   }
   const url = str(source.url);
   return source.type === 'url' && url !== undefined ? { url } : null;
@@ -612,7 +625,9 @@ export function reduceSession(state: SessionState, event: LogEvent): SessionStat
   if (event.type !== 'reset' && event.seq <= state.lastSeq) return state;
   switch (event.type) {
     case 'reset':
-      return initialSessionState;
+      return event.earlierBefore === undefined
+        ? initialSessionState
+        : { ...initialSessionState, earlierBefore: event.earlierBefore };
     case 'history':
     case 'sdk': {
       const next = reduceMessage(state, event.seq, event.message as unknown as Loose);

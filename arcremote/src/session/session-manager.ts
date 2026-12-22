@@ -33,7 +33,8 @@ import {
   recordClaudeUsageSample,
   setWebSessionLastWrite,
 } from '../db';
-import { type HistoryReaders, loadHistory, loadHistoryBefore, sdkHistoryReaders } from './history';
+import { type HistoryReaders, loadHistory, loadHistoryBefore, readStoredEntry, sdkHistoryReaders } from './history';
+import { imageAt, type StoredImage } from './image-refs';
 import { LiveSession, type QueryFn, SessionError, turnCutOffResult } from './live-session';
 import { SessionLog } from './session-log';
 
@@ -378,6 +379,17 @@ export class SessionManager {
       throw new SessionError('compaction_not_found', 404, 'This session has no compaction with that id.');
     }
     return messages;
+  }
+
+  /** The image a `ref` source names: from the log a viewer is reading, else from the stored transcript. */
+  async image(dir: string, sessionId: string, uuid: string, index: number): Promise<StoredImage> {
+    const log = this.lives.get(sessionId)?.log ?? this.cold.get(sessionId);
+    const logged = log?.message(uuid);
+    const image =
+      (logged === undefined ? null : imageAt(logged, index)) ??
+      imageAt(await readStoredEntry(sessionId, dir, uuid, this.readHistory), index);
+    if (image === null) throw new SessionError('image_not_found', 404, 'This image is no longer in the session.');
+    return image;
   }
 
   /** The running process of a web session, starting it when there is none. */

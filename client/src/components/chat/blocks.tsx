@@ -1,4 +1,4 @@
-import type { ToolResult, TranscriptImage } from '@arcremote/shared/session-reducer';
+import { type ImageRef, imageOf, type ToolResult, type TranscriptImage } from '@arcremote/shared/session-reducer';
 import {
   AlarmClockIcon,
   ArchiveIcon,
@@ -121,8 +121,26 @@ export const MARKDOWN_COMPONENTS: Components = {
   },
 };
 
-export function imageSrc(image: TranscriptImage): string {
-  return 'url' in image ? image.url : `data:${image.mediaType};base64,${image.data}`;
+/** The address of an image the machine sent as a reference; the session page provides it. */
+export const ImageUrlContext = createContext<(image: ImageRef) => string>(() => '');
+
+function ChatImage({ image, alt, className }: { image: TranscriptImage; alt: string; className?: string }) {
+  const urlOf = use(ImageUrlContext);
+  const [settled, setSettled] = useState(false);
+  const src =
+    'data' in image ? `data:${image.mediaType};base64,${image.data}` : 'url' in image ? image.url : urlOf(image);
+  const settle = () => setSettled(true);
+  return (
+    <img
+      src={src}
+      alt={alt}
+      loading="lazy"
+      onLoad={settle}
+      onError={settle}
+      // Lazy images with no size yet would all count as in view and load at once.
+      className={cn('max-w-full border object-contain', !settled && 'min-h-32 min-w-32 bg-muted', className)}
+    />
+  );
 }
 
 function stringify(value: unknown): string {
@@ -135,20 +153,20 @@ function stringify(value: unknown): string {
 }
 
 /** A tool result's content is a string or an array of content blocks; this flattens either into text and images. */
-function resultParts(content: unknown): { text: string; images: string[] } {
+function resultParts(content: unknown): { text: string; images: TranscriptImage[] } {
   if (typeof content === 'string') return { text: content, images: [] };
   if (!Array.isArray(content)) return { text: content == null ? '' : stringify(content), images: [] };
   const texts: string[] = [];
-  const images: string[] = [];
+  const images: TranscriptImage[] = [];
   for (const block of content) {
     if (typeof block === 'string') texts.push(block);
     else if (isObject(block) && block.type === 'text') texts.push(str(block.text) ?? '');
     else if (isObject(block) && block.type === 'tool_reference') texts.push(str(block.tool_name) ?? '');
     else if (isObject(block) && block.type === 'image' && isObject(block.source)) {
-      const data = str(block.source.data);
-      const url = str(block.source.url);
-      if (data !== undefined) images.push(`data:${str(block.source.media_type) ?? 'image/png'};base64,${data}`);
-      else if (url !== undefined) texts.push(url);
+      const image = imageOf(block);
+      // A tool names the address, so it is shown as text and never fetched.
+      if (image !== null && 'url' in image) texts.push(image.url);
+      else if (image !== null) images.push(image);
     } else texts.push(stringify(block));
   }
   return { text: texts.join('\n'), images };
@@ -262,12 +280,12 @@ export function HighlightedLines({ value, language }: { value: string; language:
   return lines.map((line, index) => <CodeBlockLine key={index}>{line}</CodeBlockLine>);
 }
 
-function OutputImages({ images }: { images: string[] }) {
+function OutputImages({ images }: { images: TranscriptImage[] }) {
   if (images.length === 0) return null;
   return (
     <div className="flex min-w-0 flex-wrap gap-2">
-      {images.map((src, index) => (
-        <img key={index} src={src} alt="Tool output" className="max-h-64 max-w-full rounded-lg border object-contain" />
+      {images.map((image, index) => (
+        <ChatImage key={index} image={image} alt="Tool output" className="max-h-64 rounded-lg" />
       ))}
     </div>
   );
@@ -345,12 +363,7 @@ export const UserBlock = memo(function UserBlock({
         {images.length > 0 ? (
           <div className="flex max-w-full min-w-0 flex-wrap justify-end gap-2">
             {images.map((image, index) => (
-              <img
-                key={index}
-                src={imageSrc(image)}
-                alt={`Attachment ${index + 1}`}
-                className="max-h-48 max-w-full rounded-xl border object-contain"
-              />
+              <ChatImage key={index} image={image} alt={`Attachment ${index + 1}`} className="max-h-48 rounded-xl" />
             ))}
           </div>
         ) : null}

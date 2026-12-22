@@ -9,6 +9,7 @@ import type {
   SlashCommand,
 } from '@anthropic-ai/claude-agent-sdk';
 import { ResolveRequestBody, SESSIONS_CHANGED } from '@arcremote/shared/api';
+import { initialSessionState, reduceSessionBatch } from '@arcremote/shared/session-reducer';
 import {
   type ArcremoteDb,
   getWebSession,
@@ -20,6 +21,7 @@ import {
   setWebSessionEffort,
 } from '../src/db';
 import type { QueryFn } from '../src/session/live-session';
+import { eventStream } from '../src/session/sse';
 import { claudeUsageResponse, claudeUsageSample, SessionManager } from '../src/session/session-manager';
 
 const SID = '22222222-2222-4222-8222-222222222222';
@@ -668,4 +670,96 @@ test('activityIn reports a session waiting on the user over one mid-turn in the 
   await delivered();
   expect(manager.activityIn(DIR)).toBe('requires_action');
   await manager.closeAll();
+});
+
+test('a session compacted while live replays from the compaction with what is still in play', async () => {
+  const { manager, processes } = setup();
+  const live = await manager.ensureLive(DIR, SID, { create: { permissionMode: 'default' } });
+  const proc = processes[0];
+  if (!proc) throw new Error('no process');
+  const seen: number[] = [];
+  live.log.subscribe((event) => seen.push(event.seq));
+  const say = (uuid: string, block: Record<string, unknown>, fields: Record<string, unknown> = {}) =>
+    proc.emit({
+      type: 'assistant',
+      uuid,
+      parent_tool_use_id: null,
+      message: { id: `msg_${uuid}`, content: [block] },
+      ...fields,
+    });
+  const text = (value: string) => ({ type: 'text', text: value });
+  const task = (id: string, subtype: string, fields: Record<string, unknown>) =>
+    proc.emit({ type: 'system', subtype, task_id: id, ...fields });
+
+  const asked = live.send('first question', []);
+  proc.emit({ type: 'system', subtype: 'init', model: 'claude-test', permissionMode: 'plan' });
+  say('a-early', text('early answer'), { user_message_uuids: [asked] });
+  say('a-agents', { type: 'tool_use', id: 'toolu_bg', name: 'Agent', input: {} });
+  task('t-done', 'task_started', { tool_use_id: 'toolu_done', description: 'done' });
+  task('t-live', 'task_started', { tool_use_id: 'toolu_bg', description: 'live' });
+  proc.emit({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 't-live' }] });
+  say('sub-1', text('subagent row'), { parent_tool_use_id: 'toolu_bg' });
+  say('a-kept', text('kept answer'));
+  proc.emit({ type: 'result', subtype: 'success', is_error: false, user_message_uuids: [asked] });
+  await delivered();
+  const canUseTool = proc.options.canUseTool as CanUseTool;
+  const open = canUseTool('Bash', { command: 'ls' }, {
+    signal: new AbortController().signal,
+    toolUseID: 'toolu_sub',
+  } as Parameters<CanUseTool>[2]);
+  const compact = live.send('/compact', []);
+  // Queued while the compaction runs: the stored transcript has it only after the boundary.
+  const queued = live.send('asked meanwhile', []);
+  proc.emit({
+    type: 'system',
+    subtype: 'init',
+    model: 'claude-test',
+    permissionMode: 'plan',
+    user_message_uuids: [compact],
+  });
+  proc.emit({
+    type: 'system',
+    subtype: 'compact_boundary',
+    uuid: 'boundary-1',
+    compact_metadata: { trigger: 'manual', pre_tokens: 9, preserved_messages: { anchor_uuid: 's', uuids: ['a-kept'] } },
+  });
+  await delivered();
+  const boundarySeq = live.log.lastSeq;
+  say('a-later', text('later answer'), { user_message_uuids: [queued] });
+  await delivered();
+
+  const replay = live.log.since(0);
+  const state = reduceSessionBatch(initialSessionState, replay);
+  expect(state.items.map((item) => item.id)).toEqual(['boundary-1', 'a-kept:0', compact, queued, 'a-later:0']);
+  expect(state.model).toBe('claude-test');
+  expect(state.permissionMode).toBe('plan');
+  expect(state.requests.length).toBe(1);
+  expect(Object.keys(state.taskRuns)).toEqual(['t-live']);
+  expect(state.tasks.map((entry) => entry.taskId)).toEqual(['t-live']);
+
+  // A viewer that saw the boundary continues after it; one that dropped before it would miss what the log let go of.
+  expect(seen.at(-2)).toBe(boundarySeq);
+  const abort = new AbortController();
+  const firstChunk = async (seq: number) => {
+    const reader = eventStream(live.log, `${live.log.epoch}:${seq}`, abort.signal).body?.getReader();
+    return new TextDecoder().decode((await reader?.read())?.value);
+  };
+  expect(await firstChunk(boundarySeq)).not.toContain('"type":"reset"');
+  expect(await firstChunk(boundarySeq)).not.toContain('boundary-1');
+  expect(await firstChunk(boundarySeq - 1)).toContain('"type":"reset"');
+
+  proc.emit({
+    type: 'system',
+    subtype: 'compact_boundary',
+    uuid: 'boundary-2',
+    compact_metadata: { trigger: 'auto', pre_tokens: 9, preserved_messages: { anchor_uuid: 's', uuids: ['a-later'] } },
+  });
+  await delivered();
+  const again = reduceSessionBatch(initialSessionState, live.log.since(0)).items.map((item) => item.id);
+  // `/compact` never got its `result` here, so it still counts as waiting.
+  expect(again).toEqual(['boundary-2', compact, 'a-later:0']);
+  expect(await firstChunk(boundarySeq)).toContain('"type":"reset"');
+  abort.abort();
+  await manager.closeAll();
+  await open;
 });

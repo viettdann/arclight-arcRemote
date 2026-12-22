@@ -11,6 +11,7 @@ import {
 import {
   CreateSessionFields,
   IMAGE_MEDIA_TYPES,
+  IMAGE_REFS_PARAM,
   MAX_IMAGE_BYTES,
   MAX_IMAGES,
   PatchSessionRequest,
@@ -24,7 +25,7 @@ import {
   SetPermissionModeRequest,
 } from '@arcremote/shared/api';
 import { changeStream } from '@arcremote/shared/change-stream';
-import type { HistoryBeforeResponse } from '@arcremote/shared/events';
+import { type EarlierEventsResponse, type HistoryBeforeResponse, parseEventId } from '@arcremote/shared/events';
 import { type Context, Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { AppDeps } from '../app';
@@ -45,9 +46,10 @@ import {
   setWebSessionPermissionMode,
 } from '../db';
 import { optimizeImage } from '../image-optimize';
+import { eventWithImageRefs, withImageRefs } from '../session/image-refs';
 import type { LiveSession } from '../session/live-session';
 import { SessionError } from '../session/session-manager';
-import { eventStream, eventStreamCursor } from '../session/sse';
+import { eventStream, eventStreamCursor, eventStreamOptions } from '../session/sse';
 
 type Image = { mediaType: string; bytes: Uint8Array };
 
@@ -373,7 +375,28 @@ export function sessionRoutes(deps: AppDeps): Hono {
   app.get('/projects/:pid/sessions/:sid/events', async (c) => {
     const project = projectOf(c);
     const log = await manager.open(project.path, c.req.param('sid'));
-    return eventStream(log, eventStreamCursor(c.req.raw), c.req.raw.signal);
+    return eventStream(log, eventStreamCursor(c.req.raw), c.req.raw.signal, eventStreamOptions(c.req.raw));
+  });
+
+  app.get('/projects/:pid/sessions/:sid/events/earlier', async (c) => {
+    const project = projectOf(c);
+    const cursor = parseEventId(c.req.query('before') ?? '');
+    if (cursor === null) throw invalid('Name the event to read before with `before`.');
+    const log = await manager.open(project.path, c.req.param('sid'));
+    const events = log.epoch === cursor.epoch ? log.before(cursor.seq) : null;
+    if (events === null) {
+      throw new SessionError('events_gone', 410, 'The conversation changed while it was loading. Reload the page.');
+    }
+    return c.json({ events: events.map(eventWithImageRefs) } satisfies EarlierEventsResponse);
+  });
+
+  app.get('/projects/:pid/sessions/:sid/images/:message/:index', async (c) => {
+    const project = projectOf(c);
+    const index = Number(c.req.param('index'));
+    const { mediaType, data } = await manager.image(project.path, c.req.param('sid'), c.req.param('message'), index);
+    return new Response(Buffer.from(data, 'base64'), {
+      headers: { 'content-type': mediaType, 'cache-control': 'private, max-age=31536000, immutable' },
+    });
   });
 
   app.get('/projects/:pid/sessions/:sid/history', async (c) => {
@@ -381,7 +404,8 @@ export function sessionRoutes(deps: AppDeps): Hono {
     const before = c.req.query('before');
     if (!before) throw invalid('Name the compaction to read before with `before`.');
     const messages = await manager.historyBefore(project.path, c.req.param('sid'), before);
-    return c.json({ messages } satisfies HistoryBeforeResponse);
+    const refs = c.req.query(IMAGE_REFS_PARAM) === '1';
+    return c.json({ messages: refs ? messages.map(withImageRefs) : messages } satisfies HistoryBeforeResponse);
   });
 
   return app;

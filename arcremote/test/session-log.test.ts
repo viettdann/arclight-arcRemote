@@ -1,9 +1,15 @@
 import { expect, test } from 'bun:test';
 import type { SDKMessage, SessionMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { LogEvent } from '@arcremote/shared/events';
-import { initialSessionState, reduceSession, type SessionState } from '@arcremote/shared/session-reducer';
+import {
+  initialSessionState,
+  reduceSession,
+  reduceSessionBatch,
+  type SessionState,
+} from '@arcremote/shared/session-reducer';
 import { openDb, putTaskEvent, type TaskEventMessage } from '../src/db';
 import { type HistoryReaders, loadHistory } from '../src/session/history';
+import { imageAt, withImageRefs } from '../src/session/image-refs';
 import { LiveSession, type QueryFn } from '../src/session/live-session';
 import { SessionLog } from '../src/session/session-log';
 import { eventStream, eventStreamCursor } from '../src/session/sse';
@@ -355,8 +361,8 @@ test('a session read back from disk keeps its subagents and how its tasks ended'
     initialSessionState,
   );
   expect(state.items.map((item) => [item.parentToolUseId, item.kind === 'text' ? item.text : item.kind])).toEqual([
-    [null, 'tool'],
     [AGENT, 'found'],
+    [null, 'tool'],
   ]);
   expect(state.taskRuns.a1).toMatchObject({
     toolUseId: AGENT,
@@ -365,4 +371,74 @@ test('a session read back from disk keeps its subagents and how its tasks ended'
     status: 'failed',
     summary: 'Gave up',
   });
+});
+
+async function readTail(log: SessionLog): Promise<LogEvent[]> {
+  const abort = new AbortController();
+  const reader = eventStream(log, null, abort.signal, { tail: true }).body?.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+  // The stream never ends by itself: it is read until it has sent the newest event.
+  while (!text.includes(`id: ${log.epoch}:${log.lastSeq}\n`)) text += decoder.decode((await reader?.read())?.value);
+  abort.abort();
+  return text.split('\n').flatMap((line) => (line.startsWith('data: ') ? [JSON.parse(line.slice(6)) as LogEvent] : []));
+}
+
+test('a tail replay plus the events before it is the whole conversation, with a half-written reply intact', async () => {
+  const log = new SessionLog();
+  const add = (message: SDKMessage) => {
+    log.append({ type: 'sdk', message });
+    if (message.type === 'assistant') log.coalesce(message);
+  };
+  add(sdk({ type: 'system', subtype: 'init', uuid: 'init', model: 'claude-test', permissionMode: 'plan' }));
+  add(
+    sdk({ type: 'system', subtype: 'task_started', uuid: 't', task_id: 't-1', tool_use_id: AGENT, description: 'dig' }),
+  );
+  const filler = 'x'.repeat(10_000);
+  for (let i = 0; i < 60; i++) add(assistant(`a-${i}`, `msg-${i}`, { type: 'text', text: `${i} ${filler}` }));
+  // A subagent called long ago is still talking, and the newest reply has one block done and one arriving.
+  add(assistant('sub-1', 'msg_sub', { type: 'text', text: 'found it' }, AGENT));
+  add(stream({ type: 'message_start', message: { id: 'msg_live' } }));
+  add(assistant('live-0', 'msg_live', { type: 'text', text: 'done block' }));
+  add(stream({ type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } }));
+  add(stream({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'arriving' } }));
+
+  const [reset, ...replayed] = await readTail(log);
+  if (reset?.type !== 'reset' || reset.earlierBefore === undefined) throw new Error('the replay is not a tail');
+  const tail = reduceSessionBatch(initialSessionState, [reset, ...replayed]);
+  const earlier = reduceSessionBatch(
+    initialSessionState,
+    log.before(Number(reset.earlierBefore.split(':').at(-1))) ?? [],
+  );
+  const full = reduceSessionBatch(initialSessionState, log.since(0));
+  expect(tail.items.length).toBeLessThan(20);
+  expect([...earlier.items, ...tail.items]).toEqual(full.items);
+  expect(tail.drafts).toEqual(full.drafts);
+  expect(Object.keys(tail.drafts)).toEqual(['main:msg_live:1']);
+  expect([tail.model, tail.permissionMode]).toEqual(['claude-test', 'plan']);
+  // The run names the subagent's call, which keeps its rows off the main thread until the call itself is read.
+  expect(tail.taskRuns['t-1']?.toolUseId).toBe(AGENT);
+});
+
+test('an image reference finds its image again, and a type the image route must not serve stays inline', () => {
+  const image = (media_type: string, data: string) => ({ type: 'image', source: { type: 'base64', media_type, data } });
+  const message = {
+    type: 'user',
+    uuid: 'u-1',
+    message: {
+      role: 'user',
+      content: [
+        image('image/png', 'AAAA'),
+        { type: 'tool_result', tool_use_id: 't', content: [image('text/html', 'EVIL'), image('image/jpeg', 'BBBB')] },
+      ],
+    },
+  };
+  const sent = JSON.stringify(withImageRefs(message));
+  expect(sent).not.toContain('AAAA');
+  expect(sent).not.toContain('BBBB');
+  expect(sent).toContain('EVIL');
+  expect(sent).toContain('{"type":"ref","message":"u-1","index":1}');
+  expect(imageAt(message, 0)).toEqual({ mediaType: 'image/png', data: 'AAAA' });
+  expect(imageAt(message, 1)).toEqual({ mediaType: 'image/jpeg', data: 'BBBB' });
+  expect(imageAt(message, 2)).toBeNull();
 });
