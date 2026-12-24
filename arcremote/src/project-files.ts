@@ -49,7 +49,7 @@ export class ProjectFileError extends Error {
   }
 }
 
-/** Only these are served raw, each with its own type: nothing else may reach the browser as bytes it could sniff. */
+/** The image route serves only these, each with its own type. */
 const IMAGE_TYPES: Record<string, string> = {
   '.avif': 'image/avif',
   '.bmp': 'image/bmp',
@@ -60,6 +60,28 @@ const IMAGE_TYPES: Record<string, string> = {
   '.png': 'image/png',
   '.svg': 'image/svg+xml',
   '.webp': 'image/webp',
+};
+
+/** The page route's types, so an HTML page's styles, scripts, fonts and media work; any other file goes out as plain bytes. */
+const PAGE_TYPES: Record<string, string> = {
+  ...IMAGE_TYPES,
+  '.css': 'text/css; charset=utf-8',
+  '.htm': 'text/html; charset=utf-8',
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.map': 'application/json; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.mp3': 'audio/mpeg',
+  '.mp4': 'video/mp4',
+  '.otf': 'font/otf',
+  '.pdf': 'application/pdf',
+  '.ttf': 'font/ttf',
+  '.txt': 'text/plain; charset=utf-8',
+  '.wasm': 'application/wasm',
+  '.webm': 'video/webm',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
 };
 
 // Listing .git shows only git's internals; the git panel covers the repository.
@@ -180,7 +202,16 @@ export async function readProjectTextFile(projectPath: string, input: string): P
 export async function openProjectImage(projectPath: string, input: string): Promise<Response> {
   const type = IMAGE_TYPES[extname(input).toLowerCase()];
   if (type === undefined) throw new ProjectFileError('unsupported_file', `${input} is not an image this viewer shows.`);
+  return rawFileResponse(await projectFile(projectPath, input), type);
+}
+
+/** Any project file for the HTML preview frame; the server's CSP sandbox, not this, keeps a page's scripts off the app's origin. */
+export async function openProjectPageFile(projectPath: string, input: string): Promise<Response> {
   const file = await projectFile(projectPath, input);
+  return rawFileResponse(file, PAGE_TYPES[extname(file.relative).toLowerCase()] ?? 'application/octet-stream');
+}
+
+function rawFileResponse(file: { absolute: string; size: number }, type: string): Response {
   return new Response(Bun.file(file.absolute).stream(), {
     headers: { 'content-type': type, 'content-length': String(file.size), 'cache-control': 'no-cache' },
   });

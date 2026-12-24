@@ -38,6 +38,7 @@ import {
   downloadProjectPath,
   listProjectDir,
   openProjectImage,
+  openProjectPageFile,
   ProjectFileError,
   readProjectTextFile,
 } from '../project-files';
@@ -98,11 +99,15 @@ export function projectRoutes(deps: AppDeps): Hono {
   });
 
   // Every file route resolves the project first, then answers a refused path with its own code.
-  const files = async (c: Context, run: (project: Project, path: string) => Promise<unknown>): Promise<Response> => {
+  const files = async (
+    c: Context,
+    run: (project: Project, path: string) => Promise<unknown>,
+    path = c.req.query('path') ?? '',
+  ): Promise<Response> => {
     const project = getProject(db, c.req.param('pid') ?? '');
     if (!project) return projectNotFound(c);
     try {
-      const result = await run(project, c.req.query('path') ?? '');
+      const result = await run(project, path);
       return result instanceof Response ? result : c.json(result);
     } catch (error) {
       if (!(error instanceof ProjectFileError)) throw error;
@@ -113,6 +118,10 @@ export function projectRoutes(deps: AppDeps): Hono {
   app.get('/projects/:pid/files', (c) => files(c, (p, path) => listProjectDir(p.path, path)));
   app.get('/projects/:pid/files/text', (c) => files(c, (p, path) => readProjectTextFile(p.path, path)));
   app.get('/projects/:pid/files/raw', (c) => files(c, (p, path) => openProjectImage(p.path, path)));
+  // The file's path is the URL's own path, so a page's relative links and assets resolve to the files beside it.
+  app.get('/projects/:pid/files/page/:path{.+}', (c) =>
+    files(c, (p, path) => openProjectPageFile(p.path, path), c.req.param('path')),
+  );
   app.get('/projects/:pid/files/download', (c) => files(c, (p, path) => downloadProjectPath(p.path, path)));
 
   // Every git route resolves the project first, then maps the two git failures onto their documented codes.

@@ -1,3 +1,8 @@
+import { FILE_PAGE_SANDBOX } from '@arcremote/shared/api';
+
+// ROUTES.machine.filePage: an HTML preview runs its own scripts, still sandboxed off the app's origin even when opened on its own.
+const FILE_PAGE_PATH = /^\/projects\/[^/]+\/files\/page\//;
+
 const FORWARDED_REQUEST_HEADERS = [
   'accept',
   'accept-language',
@@ -47,13 +52,16 @@ export function createMachineClient(send: MachineSend): MachineClient {
           duplex: hasBody ? 'half' : undefined,
           signal: req.signal,
         });
-        // A machine's answer is served from the app's origin, so it gets no say over how the browser treats it: data only, never a document that can run script.
+        // A machine's answer is served from the app's origin, so it gets no say over how the browser treats it: data only, never a document that can run script as the app.
         const out = new Headers();
         for (const name of FORWARDED_RESPONSE_HEADERS) {
           const value = res.headers.get(name);
           if (value !== null) out.set(name, value);
         }
-        out.set('content-security-policy', "sandbox; default-src 'none'");
+        out.set(
+          'content-security-policy',
+          FILE_PAGE_PATH.test(path) ? `sandbox ${FILE_PAGE_SANDBOX}` : "sandbox; default-src 'none'",
+        );
         out.set('x-content-type-options', 'nosniff');
         return new Response(res.body, { status: res.status, statusText: res.statusText, headers: out });
       } catch (err) {

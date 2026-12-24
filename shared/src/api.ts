@@ -45,6 +45,7 @@ export const ROUTES = {
     files: (pid: string) => `/projects/${seg(pid)}/files`,
     fileText: (pid: string) => `/projects/${seg(pid)}/files/text`,
     fileRaw: (pid: string) => `/projects/${seg(pid)}/files/raw`,
+    filePage: (pid: string, path: string) => `/projects/${seg(pid)}/files/page/${path.split('/').map(seg).join('/')}`,
     fileDownload: (pid: string) => `/projects/${seg(pid)}/files/download`,
     sessions: (pid: string) => `/projects/${seg(pid)}/sessions`,
     session: (pid: string, sid: string) => `/projects/${seg(pid)}/sessions/${seg(sid)}`,
@@ -498,6 +499,11 @@ export const FILES_DIR_MAX_ENTRIES = 2000;
 export const FILE_TEXT_MAX_BYTES = 512 * 1024;
 /** The arcremote version that added `files/download`: a file as is, a folder as a zip. */
 export const FILES_DOWNLOAD_SINCE = '1.7.1';
+/** The arcremote version that added `files/page/<path>`: any file, typed by extension, so an HTML page loads what sits beside it. */
+export const FILES_PAGE_SINCE = '1.8.4';
+/** The HTML preview's sandbox, as the frame's attribute and the page's CSP: it runs its own scripts but never gets this app's origin. */
+export const FILE_PAGE_SANDBOX =
+  'allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads';
 /** A folder zip holding more files and folders than this is refused; it stays under zip's 65,535-entry limit. */
 export const FILES_ZIP_MAX_ENTRIES = 50_000;
 /** A folder zip whose files add up past this is refused; it keeps every offset under zip's 4 GiB limit. */

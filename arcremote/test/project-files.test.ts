@@ -7,6 +7,7 @@ import {
   downloadProjectPath,
   listProjectDir,
   openProjectImage,
+  openProjectPageFile,
   ProjectFileError,
   readProjectTextFile,
   resolveProjectPath,
@@ -104,6 +105,15 @@ test('raw bytes are served only for image extensions, with the type set from the
   const res = await openProjectImage(project, 'logo.svg');
   expect(res.headers.get('content-type')).toBe('image/svg+xml');
   expect(await res.text()).toContain('<svg');
+});
+
+test('a page file is served even where the image route refuses it, but never from outside the project', async () => {
+  const { project } = fixture();
+  writeFileSync(join(project, 'page.html'), '<script>alert(1)</script>');
+  expect(await (await openProjectPageFile(project, 'page.html')).text()).toContain('<script>');
+  expect(await codeOf(openProjectPageFile(project, '../outside/secret.txt'))).toBe('path_outside_project');
+  symlinkSync(join(project, '..', 'outside', 'secret.txt'), join(project, 'secret.txt'));
+  expect(await codeOf(openProjectPageFile(project, 'secret.txt'))).toBe('path_outside_project');
 });
 
 /** Extracts with the system's unzip, so the archive is checked by a reader this code did not write. */

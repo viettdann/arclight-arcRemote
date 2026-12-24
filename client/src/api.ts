@@ -327,6 +327,8 @@ export const readProjectTextFile = (m: string, pid: string, path: string) =>
 /** For an `<img src>`: the machine serves only image types here. */
 export const projectFileRawUrl = (m: string, pid: string, path: string) =>
   withQuery(machinePath(m, M.fileRaw(pid)), { path });
+/** For the HTML preview frame's `src`: the page's relative paths resolve to the files beside it. */
+export const projectFilePageUrl = (m: string, pid: string, path: string) => machinePath(m, M.filePage(pid, path));
 
 /** Saves a file, or a folder as a zip, through the browser's own downloads so nothing sits in memory; a first request turns a refusal into an ApiError instead of a failed download. */
 export async function downloadProjectPath(m: string, pid: string, path: string): Promise<void> {

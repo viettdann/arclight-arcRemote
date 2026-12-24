@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.4
+
+### Added
+
+- `GET /projects/:pid/files/page/<path>` serves any project file with its type set from the extension, so an HTML file opens as a page in the file browser together with the styles, scripts, fonts, images and pages it links by relative path.
+
 ## 1.8.3
 
 ### Added

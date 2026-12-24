@@ -1,4 +1,11 @@
-import { FILE_TEXT_MAX_BYTES, FILES_DOWNLOAD_SINCE, FILES_SINCE, type ProjectFileEntry } from '@arcremote/shared/api';
+import {
+  FILE_PAGE_SANDBOX,
+  FILE_TEXT_MAX_BYTES,
+  FILES_DOWNLOAD_SINCE,
+  FILES_PAGE_SINCE,
+  FILES_SINCE,
+  type ProjectFileEntry,
+} from '@arcremote/shared/api';
 import { isVersionAtLeast } from '@arcremote/shared/release';
 import { useIsFetching, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -38,6 +45,7 @@ import {
   listMachines,
   listProjectDir,
   listProjects,
+  projectFilePageUrl,
   projectFileRawUrl,
   qk,
   readProjectTextFile,
@@ -60,6 +68,7 @@ const HIGHLIGHT_MAX_CHARS = 100_000;
 
 const IMAGE_EXTENSIONS = new Set(['avif', 'bmp', 'gif', 'ico', 'jpeg', 'jpg', 'png', 'svg', 'webp']);
 const MARKDOWN_EXTENSIONS = new Set(['markdown', 'md', 'mdx']);
+const HTML_EXTENSIONS = new Set(['htm', 'html']);
 // Extensions the highlighter does not already know by name or alias.
 const LANGUAGE_ALIASES: Record<string, string> = {
   cjs: 'javascript',
@@ -82,7 +91,7 @@ const GIT_MARK_STYLE: Record<GitMark, { text: string; dot: string; file: string;
   },
 };
 
-type ViewKind = 'image' | 'markdown' | 'text';
+type ViewKind = 'image' | 'markdown' | 'html' | 'text';
 
 function extensionOf(path: string): string {
   const name = path.slice(path.lastIndexOf('/') + 1);
@@ -93,7 +102,13 @@ function extensionOf(path: string): string {
 function viewKindOf(path: string): ViewKind {
   const extension = extensionOf(path);
   if (IMAGE_EXTENSIONS.has(extension)) return 'image';
+  if (HTML_EXTENSIONS.has(extension)) return 'html';
   return MARKDOWN_EXTENSIONS.has(extension) ? 'markdown' : 'text';
+}
+
+/** A text file with a rendered page besides its source. */
+function hasRenderedView(kind: ViewKind | null): boolean {
+  return kind === 'markdown' || kind === 'html';
 }
 
 function joinPath(dir: string, name: string): string {
@@ -248,6 +263,7 @@ function FilePanel({
   // An unknown version (an offline machine) is tried anyway, so the tree shows the real error with a retry.
   const outdated = version != null && !isVersionAtLeast(version, FILES_SINCE);
   const downloadable = version == null || isVersionAtLeast(version, FILES_DOWNLOAD_SINCE);
+  const pageable = version == null || isVersionAtLeast(version, FILES_PAGE_SINCE);
   const projects = useQuery({ queryKey: qk.projects(machineId), queryFn: () => listProjects(machineId) });
   const project = projects.data?.find((entry) => entry.id === projectId);
 
@@ -277,7 +293,9 @@ function FilePanel({
     void queryClient.invalidateQueries({ queryKey: qk.files(machineId, projectId) });
   };
   const refreshing = useIsFetching({ queryKey: qk.files(machineId, projectId) }) > 0 || git.isFetching;
-  const kind = openPath === null ? null : viewKindOf(openPath);
+  const fileKind = openPath === null ? null : viewKindOf(openPath);
+  // An older arcremote has no page route, so its HTML files show as source.
+  const kind = fileKind === 'html' && !pageable ? 'text' : fileKind;
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -332,7 +350,7 @@ function FilePanel({
                     <ArrowLeftIcon />
                   </Button>
                   <span className="min-w-0 flex-1 wrap-anywhere font-mono text-xs">{openPath}</span>
-                  {kind === 'markdown' ? (
+                  {hasRenderedView(kind) ? (
                     <Button
                       variant="ghost"
                       size="icon"
@@ -343,7 +361,7 @@ function FilePanel({
                       {showSource ? <EyeIcon /> : <CodeIcon />}
                     </Button>
                   ) : null}
-                  {kind === 'text' || (kind === 'markdown' && showSource) ? (
+                  {kind === 'text' || (hasRenderedView(kind) && showSource) ? (
                     <Button
                       variant={wrap ? 'secondary' : 'ghost'}
                       size="icon"
@@ -721,6 +739,20 @@ function FileView({
   if (kind === 'image') {
     const url = projectFileRawUrl(machineId, projectId, path);
     return <ImageView src={revision === 0 ? url : `${url}&r=${revision}`} path={path} />;
+  }
+  if (kind === 'html' && !showSource) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col p-2">
+        {/* Never allow-same-origin: beside allow-scripts it would let the page act as this app. Refresh remounts it to load the page again. */}
+        <iframe
+          key={revision}
+          src={projectFilePageUrl(machineId, projectId, path)}
+          sandbox={FILE_PAGE_SANDBOX}
+          allow="clipboard-write; fullscreen"
+          className="min-h-0 w-full flex-1 rounded-lg border bg-white"
+        />
+      </div>
+    );
   }
   return (
     <TextView

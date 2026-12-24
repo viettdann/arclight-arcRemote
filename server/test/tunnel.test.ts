@@ -173,6 +173,25 @@ test('the proxy passes neither the browser credentials to a machine nor a machin
   expect(res.headers.get('x-custom')).toBeNull();
 });
 
+test('an HTML preview page may run its scripts, but only sandboxed off the app origin', async () => {
+  const { origin, key } = startServer();
+  await connectMachine(
+    origin,
+    key.key,
+    () => new Response('<script></script>', { headers: { 'content-type': 'text/html' } }),
+  );
+
+  const page = await fetch(`${origin}/api/machines/${MACHINE_ID}/projects/p/files/page/index.html`);
+  const pagePolicy = page.headers.get('content-security-policy') ?? '';
+  expect(pagePolicy).toStartWith('sandbox ');
+  expect(pagePolicy).toContain('allow-scripts');
+  expect(pagePolicy).not.toContain('allow-same-origin');
+  expect(pagePolicy).not.toContain('allow-top-navigation');
+
+  const other = await fetch(`${origin}/api/machines/${MACHINE_ID}/projects/p/files/raw?path=index.html`);
+  expect(other.headers.get('content-security-policy')).not.toContain('allow-scripts');
+});
+
 test('browser routes refuse a foreign Host and a cross-site write, and machine-facing paths stay reachable', async () => {
   const db = openDb(':memory:');
   const registry = new TunnelRegistry(authorizeTunnel(db));
