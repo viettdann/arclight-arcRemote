@@ -2,6 +2,8 @@ import {
   type ApiErrorBody,
   MACHINES_CHANGED,
   type MachineInfo,
+  MAX_IMAGE_BYTES,
+  MAX_IMAGES,
   type OkResponse,
   RenameMachineRequest,
   ROUTES,
@@ -22,6 +24,10 @@ export interface MachineRouteDeps {
 }
 
 const PREFIX = `${ROUTES.machines}/`;
+// A message may carry MAX_IMAGES images of MAX_IMAGE_BYTES each; the machine enforces the per-image limits and answers with its own codes.
+const MESSAGE_BODY_MAX_BYTES = MAX_IMAGES * MAX_IMAGE_BYTES + 1024 * 1024;
+// ROUTES.machine.fileUpload: the one body the machine streams to disk instead of reading whole.
+const FILE_UPLOAD_PATH = /^\/projects\/[^/]+\/files\/upload$/;
 
 const unknownMachine: ApiErrorBody = { code: 'machine_not_found', message: 'Unknown machine' };
 
@@ -91,7 +97,11 @@ export function machineRoutes(deps: MachineRouteDeps): Hono {
     if (slash < 0) return c.json({ code: 'not_found', message: 'Not found' } satisfies ApiErrorBody, 404);
     const id = c.req.param('id');
     if (!getMachine(db, id)) return c.json(unknownMachine, 404);
-    return client(id).forward(c.req.raw, afterPrefix.slice(slash));
+    const path = afterPrefix.slice(slash);
+    if (Number(c.req.header('content-length') ?? 0) > MESSAGE_BODY_MAX_BYTES && !FILE_UPLOAD_PATH.test(path)) {
+      return c.json({ code: 'body_too_large', message: 'The request is too large.' } satisfies ApiErrorBody, 413);
+    }
+    return client(id).forward(c.req.raw, path);
   });
 
   return app;

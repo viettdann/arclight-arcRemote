@@ -1,6 +1,7 @@
 import { stat } from 'node:fs/promises';
 import {
   type CommandsResponse,
+  CreateProjectEntryRequest,
   GIT_LOG_DEFAULT_LIMIT,
   GIT_LOG_MAX_LIMIT,
   GitCheckoutRequest,
@@ -10,6 +11,7 @@ import {
   GitPullRequest,
   GitPushRequest,
   type MentionsResponse,
+  MoveProjectEntryRequest,
   OpenProjectRequest,
   type Project,
 } from '@arcremote/shared/api';
@@ -35,12 +37,16 @@ import {
   gitUnstage,
 } from '../git';
 import {
+  createProjectEntry,
+  deleteProjectEntry,
   downloadProjectPath,
   listProjectDir,
+  moveProjectEntry,
   openProjectImage,
   openProjectPageFile,
   ProjectFileError,
   readProjectTextFile,
+  saveProjectUpload,
 } from '../project-files';
 import { listProjectFiles, RipgrepUnavailableError } from '../ripgrep';
 import { resolveUserPath } from '../user-path';
@@ -124,6 +130,35 @@ export function projectRoutes(deps: AppDeps): Hono {
   );
   app.get('/projects/:pid/files/download', (c) => files(c, (p, path) => downloadProjectPath(p.path, path)));
 
+  const ok = async (run: Promise<void>) => {
+    await run;
+    return { ok: true };
+  };
+
+  app.post('/projects/:pid/files/create', async (c) => {
+    const body = CreateProjectEntryRequest.safeParse(await c.req.json().catch(() => undefined));
+    if (!body.success) return fail(c, 400, 'invalid_request', 'A path and a kind, file or dir, are required.');
+    return files(c, (p, path) => ok(createProjectEntry(p.path, path, body.data.kind)), body.data.path);
+  });
+
+  app.post('/projects/:pid/files/move', async (c) => {
+    const body = MoveProjectEntryRequest.safeParse(await c.req.json().catch(() => undefined));
+    if (!body.success)
+      return fail(c, 400, 'invalid_request', 'The path to move from and the one to move to are required.');
+    return files(c, (p, from) => ok(moveProjectEntry(p.path, from, body.data.to)), body.data.from);
+  });
+
+  app.delete('/projects/:pid/files', (c) => files(c, (p, path) => ok(deleteProjectEntry(p.path, path))));
+
+  // The body is the file's bytes and nothing else, so it streams to disk without a multipart parser.
+  app.put('/projects/:pid/files/upload', (c) => {
+    const size = c.req.query('size') ?? '';
+    if (!/^\d+$/.test(size)) return fail(c, 400, 'invalid_request', "The file's size in bytes is required.");
+    const overwrite = c.req.query('overwrite') === 'true';
+    const upload = { body: c.req.raw.body, size: Number(size), overwrite };
+    return files(c, (p, path) => ok(saveProjectUpload(p.path, path, upload)));
+  });
+
   // Every git route resolves the project first, then maps the two git failures onto their documented codes.
   const git = async <T>(c: Context, run: (project: Project) => Promise<T>): Promise<Response> => {
     const project = getProject(db, c.req.param('pid') ?? '');
@@ -170,11 +205,6 @@ export function projectRoutes(deps: AppDeps): Hono {
     if (!body.success) return fail(c, 400, 'invalid_request', 'A commit needs a message and at least one file.');
     return git(c, (p) => gitCommit(p.path, body.data.message, body.data.paths, body.data.amend));
   });
-
-  const ok = async (run: Promise<void>) => {
-    await run;
-    return { ok: true };
-  };
 
   app.post('/projects/:pid/git/stage', async (c) => {
     const body = GitPathsRequest.safeParse(await c.req.json().catch(() => undefined));

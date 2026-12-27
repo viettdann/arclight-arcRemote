@@ -26,7 +26,6 @@ import {
   gitBranches,
   gitCheckout,
   gitCommit,
-  gitDiff,
   gitFetch,
   gitHeadMessage,
   gitInit,
@@ -53,7 +52,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { CommitDetailDialog, formatCommitDate } from '@/components/commit-detail-dialog';
 import { FilePanelProvider, useOpenFilePanel } from '@/components/file-panel';
-import { GitPatch } from '@/components/git-patch';
+import { FileDiffs, type GitFile } from '@/components/git-patch';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -68,8 +67,6 @@ import { toast } from '@/components/ui/toast';
 import { clearStoredState, useStoredState } from '@/hooks/use-stored-state';
 import { pathInProject } from '@/lib/git-marks';
 import { cn } from '@/lib/utils';
-
-type GitFile = GitStatusResponse['files'][number];
 
 /** Runs one writing git command at a time for the whole panel; `done` is the toast shown when it succeeds. */
 type Act = (run: () => Promise<unknown>, done?: string) => void;
@@ -865,60 +862,6 @@ function isViewable(file: GitFile): boolean {
 function changeLabel(file: GitFile): string {
   if (file.index === '?' || file.worktree === '?') return 'new';
   return `${file.index === '.' ? '' : file.index}${file.worktree === '.' ? '' : file.worktree}` || '·';
-}
-
-function FileDiffs({ machineId, projectId, file }: { machineId: string; projectId: string; file: GitFile }) {
-  const untracked = file.index === '?' || file.worktree === '?';
-  const staged = !untracked && file.index !== '.';
-  const unstaged = !untracked && file.worktree !== '.';
-  if (untracked) {
-    return <p className="px-3 pb-3 text-muted-foreground text-xs">New file, not tracked yet. There is no diff.</p>;
-  }
-  return (
-    <div className="flex min-w-0 flex-col gap-2 px-3 pb-3">
-      {staged ? <FileDiff machineId={machineId} projectId={projectId} path={file.path} staged label="Staged" /> : null}
-      {unstaged ? (
-        <FileDiff machineId={machineId} projectId={projectId} path={file.path} staged={false} label="Not staged" />
-      ) : null}
-    </div>
-  );
-}
-
-function FileDiff({
-  machineId,
-  projectId,
-  path,
-  staged,
-  label,
-}: {
-  machineId: string;
-  projectId: string;
-  path: string;
-  staged: boolean;
-  label: string;
-}) {
-  const diff = useQuery({
-    queryKey: qk.gitDiff(machineId, projectId, path, staged),
-    queryFn: () => gitDiff(machineId, projectId, path, staged),
-  });
-
-  return (
-    <div className="flex min-w-0 flex-col gap-1">
-      <div className="text-muted-foreground text-xs">{label}</div>
-      {diff.isPending ? (
-        <Skeleton className="h-24 w-full" />
-      ) : diff.isError ? (
-        <div className="flex flex-col items-start gap-2">
-          <p className="break-words text-destructive text-xs">{errorMessage(diff.error)}</p>
-          <Button variant="outline" className="h-10 md:h-8" onClick={() => diff.refetch()}>
-            Try again
-          </Button>
-        </div>
-      ) : (
-        <GitPatch diff={diff.data} />
-      )}
-    </div>
-  );
 }
 
 function Log({

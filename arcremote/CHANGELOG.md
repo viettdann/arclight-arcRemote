@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.8.5
+
+### Added
+
+- `PUT /projects/:pid/files/upload?path=&size=` saves the request body as a file of up to 2 GiB. The bytes go to a temporary file first, so an upload that breaks off answers `upload_incomplete` and leaves the project as it was. A taken name answers `file_exists` unless `overwrite=true`, which keeps the replaced file's mode.
+- `POST /projects/:pid/files/create` makes an empty file or a folder, and `POST /projects/:pid/files/move` renames or moves one. Neither replaces an existing entry; both answer `file_exists` instead.
+- `DELETE /projects/:pid/files?path=` deletes a file, or a folder with everything in it. A symlink is removed without touching what it points to.
+
 ## 1.8.4
 
 ### Added

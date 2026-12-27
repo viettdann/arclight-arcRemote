@@ -1,16 +1,33 @@
 import { afterEach, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  truncateSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FILE_TEXT_MAX_BYTES, FILES_DIR_MAX_ENTRIES, FILES_ZIP_MAX_BYTES } from '@arcremote/shared/api';
 import {
+  createProjectEntry,
+  deleteProjectEntry,
   downloadProjectPath,
   listProjectDir,
+  moveProjectEntry,
   openProjectImage,
   openProjectPageFile,
   ProjectFileError,
   readProjectTextFile,
   resolveProjectPath,
+  saveProjectUpload,
 } from '../src/project-files';
 
 const dirs: string[] = [];
@@ -170,4 +187,129 @@ test('a file downloads as an attachment under its own name, never a link out', a
   expect(res.headers.get('content-type')).toBe('application/octet-stream');
   expect(res.headers.get('content-disposition')).toBe(`attachment; filename="a.ts"; filename*=UTF-8''a.ts`);
   expect(await res.text()).toBe('export const a = 1;\n');
+});
+
+/** An upload of `text`; `size` and `end` let a test claim more bytes than arrive, or break the connection. */
+function upload(text: string, options: { size?: number; overwrite?: boolean; end?: 'close' | 'error' } = {}) {
+  const bytes = new TextEncoder().encode(text);
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      if (bytes.byteLength > 0) controller.enqueue(bytes);
+    },
+    pull(controller) {
+      if (options.end === 'error') controller.error(new Error('aborted'));
+      else controller.close();
+    },
+  });
+  return { body, size: options.size ?? bytes.byteLength, overwrite: options.overwrite ?? false };
+}
+
+test('no write reaches outside the project through .., a linked folder, or the project folder itself', async () => {
+  const { project, outside } = fixture();
+  symlinkSync(outside, join(project, 'leakdir'));
+  for (const path of ['../outside/new.txt', 'leakdir/new.txt']) {
+    expect(await codeOf(createProjectEntry(project, path, 'file'))).toBe('path_outside_project');
+    expect(await codeOf(moveProjectEntry(project, 'src/a.ts', path))).toBe('path_outside_project');
+    expect(await codeOf(saveProjectUpload(project, path, upload('x')))).toBe('path_outside_project');
+  }
+  expect(await codeOf(deleteProjectEntry(project, 'leakdir/secret.txt'))).toBe('path_outside_project');
+  expect(await codeOf(moveProjectEntry(project, 'leakdir/secret.txt', 'stolen.txt'))).toBe('path_outside_project');
+  for (const path of ['', '.', 'src/..']) expect(await codeOf(deleteProjectEntry(project, path))).toBe('invalid_path');
+  expect(readdirSync(outside)).toEqual(['secret.txt']);
+  expect(existsSync(join(project, 'src', 'a.ts'))).toBe(true);
+});
+
+test('deleting or renaming a symlink leaves what it points at alone', async () => {
+  const { project, outside } = fixture();
+  symlinkSync(outside, join(project, 'leakdir'));
+  symlinkSync(outside, join(project, 'src', 'nested'));
+  await moveProjectEntry(project, 'leakdir', 'renamed');
+  expect(lstatSync(join(project, 'renamed')).isSymbolicLink()).toBe(true);
+  await deleteProjectEntry(project, 'renamed');
+  await deleteProjectEntry(project, 'src');
+  expect(readdirSync(project)).toEqual([]);
+  expect(readFileSync(join(outside, 'secret.txt'), 'utf8')).toBe('secret');
+});
+
+test('creating or moving onto a taken name is refused and keeps both files', async () => {
+  const { project } = fixture();
+  writeFileSync(join(project, 'b.ts'), 'b');
+  expect(await codeOf(createProjectEntry(project, 'b.ts', 'file'))).toBe('file_exists');
+  expect(await codeOf(createProjectEntry(project, 'src', 'dir'))).toBe('file_exists');
+  expect(await codeOf(moveProjectEntry(project, 'src/a.ts', 'b.ts'))).toBe('file_exists');
+  expect(readFileSync(join(project, 'b.ts'), 'utf8')).toBe('b');
+  expect(existsSync(join(project, 'src', 'a.ts'))).toBe(true);
+});
+
+test('a folder moves with its content, but never into itself or from a missing path', async () => {
+  const { project } = fixture();
+  await createProjectEntry(project, 'lib', 'dir');
+  expect(await codeOf(moveProjectEntry(project, 'src', 'src/inner'))).toBe('cannot_move');
+  expect(await codeOf(moveProjectEntry(project, 'gone', 'here'))).toBe('file_not_found');
+  await moveProjectEntry(project, 'src', 'lib/src');
+  expect(readFileSync(join(project, 'lib', 'src', 'a.ts'), 'utf8')).toBe('export const a = 1;\n');
+});
+
+test('an upload that breaks off or falls short keeps the file it would replace and leaves nothing behind', async () => {
+  const { project } = fixture();
+  const before = readFileSync(join(project, 'src', 'a.ts'), 'utf8');
+  const broken = [upload('partial', { overwrite: true, end: 'error' }), upload('short', { overwrite: true, size: 99 })];
+  for (const body of broken) {
+    expect(await codeOf(saveProjectUpload(project, 'src/a.ts', body))).toBe('upload_incomplete');
+  }
+  expect(await codeOf(saveProjectUpload(project, 'src/new.ts', upload('longer', { size: 2 })))).toBe(
+    'upload_incomplete',
+  );
+  expect(readFileSync(join(project, 'src', 'a.ts'), 'utf8')).toBe(before);
+  expect(readdirSync(join(project, 'src'))).toEqual(['a.ts']);
+});
+
+test('an upload replaces a file only when told to, keeping its mode and the link that led to it', async () => {
+  const { project } = fixture();
+  const script = join(project, 'src', 'a.ts');
+  chmodSync(script, 0o755);
+  symlinkSync(script, join(project, 'link.ts'));
+  expect(await codeOf(saveProjectUpload(project, 'src/a.ts', upload('new')))).toBe('file_exists');
+  await saveProjectUpload(project, 'link.ts', upload('new', { overwrite: true }));
+  expect(readFileSync(script, 'utf8')).toBe('new');
+  expect(statSync(script).mode & 0o777).toBe(0o755);
+  expect(lstatSync(join(project, 'link.ts')).isSymbolicLink()).toBe(true);
+  expect(await codeOf(saveProjectUpload(project, 'src', upload('x', { overwrite: true })))).toBe('not_a_file');
+});
+
+test('a name taken while the upload was still arriving is not overwritten', async () => {
+  const { project } = fixture();
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      writeFileSync(join(project, 'late.txt'), 'agent');
+      controller.enqueue(new Uint8Array([1]));
+      controller.close();
+    },
+  });
+  expect(await codeOf(saveProjectUpload(project, 'late.txt', { body, size: 1, overwrite: false }))).toBe('file_exists');
+  expect(readFileSync(join(project, 'late.txt'), 'utf8')).toBe('agent');
+});
+
+test('an upload still arriving is not listed as a file of the project', async () => {
+  const { project } = fixture();
+  const arriving = Promise.withResolvers<void>();
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      await arriving.promise;
+      controller.enqueue(new Uint8Array([1]));
+      controller.close();
+    },
+  });
+  const saved = saveProjectUpload(project, 'big.bin', { body, size: 1, overwrite: false });
+  while (readdirSync(project).length < 2) await Bun.sleep(1);
+  expect((await listProjectDir(project, '')).entries.map((entry) => entry.name)).toEqual(['src']);
+  arriving.resolve();
+  await saved;
+  expect((await listProjectDir(project, '')).entries.map((entry) => entry.name)).toEqual(['src', 'big.bin']);
+});
+
+test('an empty file uploads, with or without a body stream', async () => {
+  const { project } = fixture();
+  await saveProjectUpload(project, 'empty.txt', { body: null, size: 0, overwrite: false });
+  expect(statSync(join(project, 'empty.txt')).size).toBe(0);
 });

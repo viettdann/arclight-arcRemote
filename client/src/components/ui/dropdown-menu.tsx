@@ -1,11 +1,11 @@
 import { Menu as MenuPrimitive } from "@base-ui/react/menu"
 import { cn } from "cn"
 
-function DropdownMenu({ ...props }: MenuPrimitive.Root.Props) {
+function DropdownMenu<Payload>({ ...props }: MenuPrimitive.Root.Props<Payload>) {
   return <MenuPrimitive.Root data-slot="dropdown-menu" {...props} />
 }
 
-function DropdownMenuTrigger({ ...props }: MenuPrimitive.Trigger.Props) {
+function DropdownMenuTrigger<Payload>({ ...props }: MenuPrimitive.Trigger.Props<Payload>) {
   return <MenuPrimitive.Trigger data-slot="dropdown-menu-trigger" {...props} />
 }
 
@@ -76,7 +76,12 @@ function DropdownMenuSeparator({
   )
 }
 
+const createDropdownMenuHandle = MenuPrimitive.createHandle
+type DropdownMenuHandle<Payload> = MenuPrimitive.Handle<Payload>
+
 export {
+  createDropdownMenuHandle,
+  type DropdownMenuHandle,
   DropdownMenu,
   DropdownMenuTrigger,
   DropdownMenuContent,

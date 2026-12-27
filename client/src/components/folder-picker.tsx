@@ -180,30 +180,7 @@ export function FolderPicker({
             />
           </form>
 
-          {steps.length > 0 ? (
-            <Breadcrumb className="min-w-0">
-              <BreadcrumbList className="gap-x-1 gap-y-0 sm:gap-x-1">
-                {steps.map((step, index) => (
-                  <Fragment key={step.path}>
-                    {index > 0 ? <BreadcrumbSeparator /> : null}
-                    <BreadcrumbItem className="min-w-0">
-                      {index === steps.length - 1 ? (
-                        <BreadcrumbPage className="wrap-anywhere py-2">{step.name}</BreadcrumbPage>
-                      ) : (
-                        <BreadcrumbLink
-                          render={<button type="button" />}
-                          className="min-h-10 min-w-6 wrap-anywhere rounded-md px-1 outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                          onClick={() => go(step.path)}
-                        >
-                          {step.name}
-                        </BreadcrumbLink>
-                      )}
-                    </BreadcrumbItem>
-                  </Fragment>
-                ))}
-              </BreadcrumbList>
-            </Breadcrumb>
-          ) : null}
+          {steps.length > 0 ? <PathBreadcrumb steps={steps} onGo={go} /> : null}
 
           <div className="h-[45dvh] min-w-0 overflow-y-auto rounded-lg border p-1">
             {searching ? (
@@ -293,7 +270,41 @@ export function FolderPicker({
   );
 }
 
-function DirList({
+/** The folder being shown, each step above it a button that goes there. */
+export function PathBreadcrumb({
+  steps,
+  onGo,
+}: {
+  steps: { name: string; path: string }[];
+  onGo: (path: string) => void;
+}) {
+  return (
+    <Breadcrumb className="min-w-0">
+      <BreadcrumbList className="gap-x-1 gap-y-0 sm:gap-x-1">
+        {steps.map((step, index) => (
+          <Fragment key={step.path}>
+            {index > 0 ? <BreadcrumbSeparator /> : null}
+            <BreadcrumbItem className="min-w-0">
+              {index === steps.length - 1 ? (
+                <BreadcrumbPage className="wrap-anywhere py-2">{step.name}</BreadcrumbPage>
+              ) : (
+                <BreadcrumbLink
+                  render={<button type="button" />}
+                  className="min-h-10 min-w-6 wrap-anywhere rounded-md px-1 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  onClick={() => onGo(step.path)}
+                >
+                  {step.name}
+                </BreadcrumbLink>
+              )}
+            </BreadcrumbItem>
+          </Fragment>
+        ))}
+      </BreadcrumbList>
+    </Breadcrumb>
+  );
+}
+
+export function DirList({
   parent,
   names,
   onParent,

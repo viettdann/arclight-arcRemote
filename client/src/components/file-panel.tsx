@@ -4,6 +4,7 @@ import {
   FILES_DOWNLOAD_SINCE,
   FILES_PAGE_SINCE,
   FILES_SINCE,
+  FILES_WRITE_SINCE,
   type ProjectFileEntry,
 } from '@arcremote/shared/api';
 import { isVersionAtLeast } from '@arcremote/shared/release';
@@ -19,15 +20,22 @@ import {
   FileQuestionIcon,
   FileTextIcon,
   FolderIcon,
+  FolderInputIcon,
   FolderOpenIcon,
   FolderTreeIcon,
+  ListChecksIcon,
   LoaderCircleIcon,
   RefreshCwIcon,
+  SquareCheckIcon,
+  SquareIcon,
+  Trash2Icon,
   WrapTextIcon,
   XIcon,
 } from 'lucide-react';
 import {
   createContext,
+  type DragEvent,
+  type MouseEvent,
   type ReactNode,
   useCallback,
   useContext,
@@ -51,17 +59,31 @@ import {
   readProjectTextFile,
 } from '@/api';
 import { HighlightedLines, MARKDOWN_COMPONENTS } from '@/components/chat/blocks';
+import {
+  AddMenu,
+  type FileDialog,
+  FileDialogs,
+  FileMenu,
+  FileMenuButton,
+  type FileMenuHandle,
+  type FileMenuTarget,
+  openFileMenu,
+} from '@/components/file-actions';
 import { Button } from '@/components/ui/button';
 import { CodeBlock, CodeBlockContent } from '@/components/ui/code-block';
+import { createDropdownMenuHandle } from '@/components/ui/dropdown-menu';
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from '@/components/ui/toast';
-import { type GitMark, gitMarksByPath } from '@/lib/git-marks';
+import type { GitFile } from '@/components/git-patch';
+import { useFileUploads } from '@/hooks/use-file-uploads';
+import { type GitMark, gitMarksByPath, pathInProject } from '@/lib/git-marks';
+import { ancestorsOf, isAtOrUnder, joinPath, movedPath, nameOf, topmostPaths } from '@/lib/project-path';
+import { uploadBatchOfDrop, uploadBatchOfPicked } from '@/lib/upload-batch';
 import { cn } from '@/lib/utils';
 
 const ROW_CLASS =
-  'flex min-h-10 w-full min-w-0 items-center gap-2 rounded-md pr-2 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-8';
-const ROW_ACTION_CLASS = 'size-10 shrink-0 text-muted-foreground md:size-8';
+  'flex min-h-10 w-full min-w-0 items-center gap-2 select-none rounded-md pr-2 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-8';
 const TOOLBAR_BUTTON_CLASS = 'size-10 shrink-0 md:size-8';
 // Shiki tokenizes on the main thread; past this a file shows as plain text so opening it stays quick.
 const HIGHLIGHT_MAX_CHARS = 100_000;
@@ -109,10 +131,6 @@ function viewKindOf(path: string): ViewKind {
 /** A text file with a rendered page besides its source. */
 function hasRenderedView(kind: ViewKind | null): boolean {
   return kind === 'markdown' || kind === 'html';
-}
-
-function joinPath(dir: string, name: string): string {
-  return dir === '' ? name : `${dir}/${name}`;
 }
 
 // Streamdown's link hardening drops a bare relative URL unless it has an origin to resolve against; this one stands for the project folder.
@@ -216,9 +234,14 @@ export function FilePanelButton({ projectId }: { projectId: string }) {
   );
 }
 
-function ancestorsOf(path: string): string[] {
-  const parts = path.split('/').slice(0, -1);
-  return parts.map((_, index) => parts.slice(0, index + 1).join('/'));
+function hasDraggedFiles(event: DragEvent): boolean {
+  return event.dataTransfer.types.includes('Files');
+}
+
+/** The folder under the pointer: the innermost folder row around it, or the project folder. */
+function dropDirOf(event: DragEvent): string {
+  const row = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-drop-dir]') : null;
+  return row?.dataset.dropDir ?? '';
 }
 
 function FilePanel({
@@ -264,6 +287,7 @@ function FilePanel({
   const outdated = version != null && !isVersionAtLeast(version, FILES_SINCE);
   const downloadable = version == null || isVersionAtLeast(version, FILES_DOWNLOAD_SINCE);
   const pageable = version == null || isVersionAtLeast(version, FILES_PAGE_SINCE);
+  const writable = version == null || isVersionAtLeast(version, FILES_WRITE_SINCE);
   const projects = useQuery({ queryKey: qk.projects(machineId), queryFn: () => listProjects(machineId) });
   const project = projects.data?.find((entry) => entry.id === projectId);
 
@@ -275,23 +299,105 @@ function FilePanel({
   });
   const gitMarks = useMemo(() => gitMarksByPath(git.isError ? undefined : git.data), [git.isError, git.data]);
 
-  const toggle = useCallback((path: string) => {
+  const changedFiles = useMemo(() => {
+    const files = new Map<string, GitFile>();
+    for (const file of (git.isError ? undefined : git.data)?.files ?? []) {
+      const path = pathInProject(git.data?.prefix, file.path);
+      if (path !== null && file.index !== '?') files.set(path, file);
+    }
+    return files;
+  }, [git.isError, git.data]);
+
+  const [picking, setPicking] = useState(false);
+  const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
+  // Where a shift click's range starts.
+  const lastPicked = useRef<string | null>(null);
+  const stopPicking = () => {
+    setPicking(false);
+    setPicked(new Set());
+    lastPicked.current = null;
+  };
+
+  const toggle = (path: string) => {
     setExpanded((prev) => {
       const next = new Set(prev);
       if (!next.delete(path)) next.add(path);
       return next;
     });
-  }, []);
+    // Rows that fold away are unpicked, so Move and Delete never act on something out of sight.
+    if (expanded.has(path)) setPicked((prev) => new Set([...prev].filter((p) => p === path || !isAtOrUnder(p, path))));
+  };
   const openFile = useCallback((path: string) => {
     setOpenPath(path);
     setSelected(path);
     setShowSource(false);
   }, []);
+  /** A plain click opens the row; with Ctrl, Cmd or Shift, or while picking, it picks it. */
+  const clickRow = (event: MouseEvent, path: string, openRow: () => void) => {
+    if (!writable || !(picking || event.ctrlKey || event.metaKey || event.shiftKey)) {
+      openRow();
+      return;
+    }
+    setPicking(true);
+    const rows = [...(treeRef.current?.querySelectorAll<HTMLElement>('[data-entry-path]') ?? [])];
+    const order = rows.map((row) => row.dataset.entryPath ?? '');
+    const from = event.shiftKey && lastPicked.current !== null ? order.indexOf(lastPicked.current) : -1;
+    const to = order.indexOf(path);
+    lastPicked.current = path;
+    setPicked((prev) => {
+      const next = new Set(prev);
+      if (from >= 0) for (const between of order.slice(Math.min(from, to), Math.max(from, to) + 1)) next.add(between);
+      else if (!next.delete(path)) next.add(path);
+      return next;
+    });
+  };
   const refresh = () => {
     setRevision((value) => value + 1);
     void queryClient.invalidateQueries({ queryKey: qk.gitStatus(machineId, projectId) });
     void queryClient.invalidateQueries({ queryKey: qk.files(machineId, projectId) });
   };
+
+  const [menu] = useState(() => createDropdownMenuHandle<FileMenuTarget>());
+  // Outlives `dialogOpen` so the dialog keeps its content while it animates out; `request` starts each one fresh.
+  const [dialog, setDialog] = useState<{ asked: FileDialog; request: number } | null>(null);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const showDialog = (asked: FileDialog) => {
+    setDialog((prev) => ({ asked, request: (prev?.request ?? 0) + 1 }));
+    setDialogOpen(true);
+  };
+  const reveal = (path: string) => setExpanded((prev) => new Set([...prev, ...ancestorsOf(path)]));
+
+  const uploads = useFileUploads({
+    machineId,
+    projectId,
+    onConflict: (dir, batch, taken) => showDialog({ kind: 'replace', dir, batch, taken }),
+    onUploaded: (dir) => {
+      if (dir !== '') setExpanded((prev) => new Set([...prev, ...ancestorsOf(dir), dir]));
+      refresh();
+    },
+  });
+  const fileInput = useRef<HTMLInputElement>(null);
+  const pickedDir = useRef('');
+  const folderInput = useRef<HTMLInputElement>(null);
+  const pickUpload = (dir: string, what: 'files' | 'folder') => {
+    pickedDir.current = dir;
+    (what === 'files' ? fileInput : folderInput).current?.click();
+  };
+
+  const [dropDir, setDropDir] = useState<string | null>(null);
+  const handleDragOver = (event: DragEvent) => {
+    if (!writable || !hasDraggedFiles(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    setDropDir(dropDirOf(event));
+  };
+  const handleDrop = (event: DragEvent) => {
+    if (!writable || !hasDraggedFiles(event)) return;
+    event.preventDefault();
+    setDropDir(null);
+    void uploads.start(dropDirOf(event), uploadBatchOfDrop(event.dataTransfer));
+  };
+
   const refreshing = useIsFetching({ queryKey: qk.files(machineId, projectId) }) > 0 || git.isFetching;
   const fileKind = openPath === null ? null : viewKindOf(openPath);
   // An older arcremote has no page route, so its HTML files show as source.
@@ -325,9 +431,56 @@ function FilePanel({
         ) : (
           <>
             <div className="flex shrink-0 items-center gap-1 border-b px-2 py-1">
-              {openPath === null ? (
+              {openPath === null && picking ? (
+                <>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className={TOOLBAR_BUTTON_CLASS}
+                    title="Stop selecting"
+                    onClick={stopPicking}
+                  >
+                    <XIcon />
+                  </Button>
+                  <span className="min-w-0 flex-1 text-xs tabular-nums">
+                    {picked.size === 0 ? 'Tap what to select' : `${picked.size} selected`}
+                  </span>
+                  <Button
+                    variant="ghost"
+                    className="h-10 md:h-8"
+                    disabled={picked.size === 0}
+                    onClick={() => showDialog({ kind: 'move', paths: topmostPaths(picked) })}
+                  >
+                    <FolderInputIcon />
+                    Move
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    className="h-10 text-destructive hover:text-destructive md:h-8"
+                    disabled={picked.size === 0}
+                    onClick={() => showDialog({ kind: 'delete', paths: topmostPaths(picked) })}
+                  >
+                    <Trash2Icon />
+                    Delete
+                  </Button>
+                </>
+              ) : openPath === null ? (
                 <>
                   <span className="min-w-0 flex-1 px-2 text-muted-foreground text-xs">Tap a file to view it</span>
+                  {writable ? (
+                    <>
+                      <AddMenu onDialog={showDialog} onPickUpload={pickUpload} />
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className={TOOLBAR_BUTTON_CLASS}
+                        title="Select several files and folders"
+                        onClick={() => setPicking(true)}
+                      >
+                        <ListChecksIcon />
+                      </Button>
+                    </>
+                  ) : null}
                   {downloadable ? (
                     <DownloadButton
                       machineId={machineId}
@@ -401,9 +554,15 @@ function FilePanel({
               onScroll={(event) => {
                 treeScroll.current = event.currentTarget.scrollTop;
               }}
+              onDragOver={handleDragOver}
+              onDragLeave={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropDir(null);
+              }}
+              onDrop={handleDrop}
               className={cn(
                 'min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain p-2',
                 openPath !== null && 'hidden',
+                dropDir === '' && 'bg-muted',
               )}
             >
               <DirRows
@@ -412,12 +571,15 @@ function FilePanel({
                 path=""
                 depth={0}
                 enabled={open}
-                downloadable={downloadable}
+                menu={menu}
+                dropDir={dropDir}
                 expanded={expanded}
                 gitMarks={gitMarks}
                 selected={selected}
+                picked={picking ? picked : null}
                 onToggle={toggle}
                 onOpenFile={openFile}
+                onClickRow={clickRow}
               />
             </div>
             {openPath !== null && kind !== null ? (
@@ -433,6 +595,67 @@ function FilePanel({
                 downloadable={downloadable}
                 onOpenFile={openFile}
                 onBack={() => setOpenPath(null)}
+              />
+            ) : null}
+
+            <FileMenu
+              machineId={machineId}
+              projectId={projectId}
+              menu={menu}
+              downloadable={downloadable}
+              writable={writable}
+              changedFiles={changedFiles}
+              onDialog={showDialog}
+              onPickUpload={pickUpload}
+            />
+            {[fileInput, folderInput].map((input) => (
+              <input
+                key={input === folderInput ? 'folder' : 'files'}
+                ref={input}
+                type="file"
+                multiple
+                webkitdirectory={input === folderInput ? '' : undefined}
+                className="hidden"
+                onChange={(event) => {
+                  const batch = uploadBatchOfPicked(event.target.files ?? []);
+                  // Cleared so picking the same file again still fires a change.
+                  event.target.value = '';
+                  void uploads.start(pickedDir.current, batch);
+                }}
+              />
+            ))}
+            {dialog !== null ? (
+              <FileDialogs
+                key={dialog.request}
+                machineId={machineId}
+                projectId={projectId}
+                projectName={project ? nameOf(project.path) : 'this folder'}
+                dialog={dialog.asked}
+                open={dialogOpen}
+                onOpenChange={setDialogOpen}
+                onCreated={(path) => {
+                  reveal(path);
+                  setSelected(path);
+                  refresh();
+                }}
+                onMoved={(moves) => {
+                  const follow = (path: string) => moves.reduce((at, { from, to }) => movedPath(at, from, to), path);
+                  setExpanded(
+                    (prev) => new Set([...[...prev].map(follow), ...moves.flatMap(({ to }) => ancestorsOf(to))]),
+                  );
+                  setSelected((path) => (path === null ? null : follow(path)));
+                  stopPicking();
+                  refresh();
+                }}
+                onDeleted={(deleted) => {
+                  const gone = (path: string) => deleted.some((root) => isAtOrUnder(path, root));
+                  // A folder made again under this name must not come back already open.
+                  setExpanded((prev) => new Set([...prev].filter((path) => !gone(path))));
+                  setSelected((path) => (path !== null && gone(path) ? null : path));
+                  stopPicking();
+                  refresh();
+                }}
+                onUpload={(dir, batch, replace) => void uploads.send(dir, batch, replace)}
               />
             ) : null}
           </>
@@ -461,24 +684,32 @@ function DirRows({
   path,
   depth,
   enabled,
-  downloadable,
+  menu,
+  dropDir,
   expanded,
   gitMarks,
   selected,
+  picked,
   onToggle,
   onOpenFile,
+  onClickRow,
 }: {
   machineId: string;
   projectId: string;
   path: string;
   depth: number;
   enabled: boolean;
-  downloadable: boolean;
+  menu: FileMenuHandle;
+  /** The folder dragged files would land in; null while nothing is dragged over the tree. */
+  dropDir: string | null;
   expanded: ReadonlySet<string>;
   gitMarks: ReadonlyMap<string, GitMark>;
   selected: string | null;
+  /** Null while nothing is being picked. */
+  picked: ReadonlySet<string> | null;
   onToggle: (path: string) => void;
   onOpenFile: (path: string) => void;
+  onClickRow: (event: MouseEvent, path: string, openRow: () => void) => void;
 }) {
   const dir = useQuery({
     queryKey: qk.fileDir(machineId, projectId, path),
@@ -511,16 +742,52 @@ function DirRows({
       {dir.data.entries.map((entry) => {
         const entryPath = joinPath(path, entry.name);
         const mark = gitMarks.get(entryPath);
+        const rowPicked = picked === null ? null : picked.has(entryPath);
         if (entry.kind === 'dir') {
           const isOpen = expanded.has(entryPath);
           return (
-            <li key={entry.name} className="min-w-0">
-              <div className="group flex min-w-0 items-center rounded-md hover:bg-muted">
-                <button type="button" className={ROW_CLASS} style={indent(depth)} onClick={() => onToggle(entryPath)}>
-                  <ChevronRightIcon
-                    className={cn('size-4 shrink-0 text-muted-foreground transition-transform', isOpen && 'rotate-90')}
-                  />
-                  {isOpen ? (
+            <li
+              key={entry.name}
+              data-drop-dir={entryPath}
+              className={cn('min-w-0 rounded-md', dropDir === entryPath && 'bg-muted')}
+            >
+              <div
+                data-entry-path={entryPath}
+                data-selected={selected === entryPath || undefined}
+                className={cn(
+                  'group flex min-w-0 items-center rounded-md',
+                  (rowPicked ?? selected === entryPath) ? 'bg-muted' : 'hover:bg-muted',
+                )}
+                onContextMenu={(event) => {
+                  if (picked !== null) return;
+                  event.preventDefault();
+                  openFileMenu(menu, entryPath);
+                }}
+              >
+                <button
+                  type="button"
+                  className={ROW_CLASS}
+                  style={indent(depth)}
+                  onClick={(event) => onClickRow(event, entryPath, () => onToggle(entryPath))}
+                >
+                  {/* Still opens the folder while a click on the row picks it. */}
+                  <span
+                    className="-m-2 p-2"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onToggle(entryPath);
+                    }}
+                  >
+                    <ChevronRightIcon
+                      className={cn(
+                        'size-4 shrink-0 text-muted-foreground transition-transform',
+                        isOpen && 'rotate-90',
+                      )}
+                    />
+                  </span>
+                  {rowPicked !== null ? (
+                    <PickBox picked={rowPicked} />
+                  ) : isOpen ? (
                     <FolderOpenIcon className="size-4 shrink-0 text-muted-foreground" />
                   ) : (
                     <FolderIcon className="size-4 shrink-0 text-muted-foreground" />
@@ -530,20 +797,7 @@ function DirRows({
                   </span>
                   {mark ? <GitMarkDot mark={mark} title={GIT_MARK_STYLE[mark].dir} /> : null}
                 </button>
-                {downloadable ? (
-                  <DownloadButton
-                    machineId={machineId}
-                    projectId={projectId}
-                    path={entryPath}
-                    title={
-                      entryPath.split('/').includes('node_modules')
-                        ? 'Download as a zip'
-                        : 'Download as a zip, without node_modules'
-                    }
-                    className={ROW_ACTION_CLASS}
-                    revealOnHover
-                  />
-                ) : null}
+                {picked === null ? <FileMenuButton menu={menu} target={{ path: entryPath, kind: 'dir' }} /> : null}
               </div>
               {isOpen ? (
                 <DirRows
@@ -552,12 +806,15 @@ function DirRows({
                   path={entryPath}
                   depth={depth + 1}
                   enabled={enabled}
-                  downloadable={downloadable}
+                  menu={menu}
+                  dropDir={dropDir}
                   expanded={expanded}
                   gitMarks={gitMarks}
                   selected={selected}
+                  picked={picked}
                   onToggle={onToggle}
                   onOpenFile={onOpenFile}
+                  onClickRow={onClickRow}
                 />
               ) : null}
             </li>
@@ -567,21 +824,16 @@ function DirRows({
           <li key={entry.name} className="min-w-0">
             <FileRow
               entry={entry}
+              path={entryPath}
               mark={mark}
               depth={depth}
               selected={selected === entryPath}
-              onOpen={() => onOpenFile(entryPath)}
-              download={
-                downloadable && entry.kind === 'file' ? (
-                  <DownloadButton
-                    machineId={machineId}
-                    projectId={projectId}
-                    path={entryPath}
-                    title="Download"
-                    className={ROW_ACTION_CLASS}
-                    revealOnHover
-                  />
-                ) : null
+              picked={rowPicked}
+              menu={menu}
+              onClick={(event) =>
+                onClickRow(event, entryPath, () => {
+                  if (entry.kind === 'file') onOpenFile(entryPath);
+                })
               }
             />
           </li>
@@ -600,57 +852,69 @@ function GitMarkDot({ mark, title }: { mark: GitMark; title: string }) {
   return <span className={cn('size-2 shrink-0 rounded-full', GIT_MARK_STYLE[mark].dot)} title={title} />;
 }
 
+function PickBox({ picked }: { picked: boolean }) {
+  return picked ? (
+    <SquareCheckIcon className="size-4 shrink-0 text-primary" />
+  ) : (
+    <SquareIcon className="size-4 shrink-0 text-muted-foreground" />
+  );
+}
+
 function FileRow({
   entry,
+  path,
   mark,
   depth,
   selected,
-  onOpen,
-  download,
+  picked,
+  menu,
+  onClick,
 }: {
   entry: ProjectFileEntry;
+  path: string;
   mark: GitMark | undefined;
   depth: number;
   selected: boolean;
-  onOpen: () => void;
-  download: ReactNode;
+  /** Null while nothing is being picked. */
+  picked: boolean | null;
+  menu: FileMenuHandle;
+  onClick: (event: MouseEvent) => void;
 }) {
-  // The chevron's width, so a file's icon lines up with its sibling folders' icons.
-  const content = (
-    <>
-      <span className="size-4 shrink-0" />
-      {entry.kind === 'other' ? (
-        <FileQuestionIcon className="size-4 shrink-0 text-muted-foreground" />
-      ) : (
-        <EntryIcon name={entry.name} />
-      )}
-      <span className={cn('min-w-0 flex-1 wrap-anywhere', mark && GIT_MARK_STYLE[mark].text)}>{entry.name}</span>
-      {entry.kind === 'file' ? (
-        <span className="shrink-0 text-muted-foreground text-xs tabular-nums">{formatSize(entry.size)}</span>
-      ) : null}
-      {mark ? <GitMarkDot mark={mark} title={GIT_MARK_STYLE[mark].file} /> : null}
-    </>
-  );
-  if (entry.kind === 'other') {
-    return (
-      <div
-        className={cn(ROW_CLASS, 'text-muted-foreground')}
-        style={indent(depth)}
-        title="A broken link, a link outside this folder, or a special file"
-      >
-        {content}
-      </div>
-    );
-  }
+  const other = entry.kind === 'other';
   return (
     <div
+      data-entry-path={path}
       data-selected={selected || undefined}
-      className={cn('group flex min-w-0 items-center rounded-md', selected ? 'bg-muted' : 'hover:bg-muted')}
+      className={cn('group flex min-w-0 items-center rounded-md', (picked ?? selected) ? 'bg-muted' : 'hover:bg-muted')}
+      onContextMenu={(event) => {
+        if (picked !== null) return;
+        event.preventDefault();
+        openFileMenu(menu, path);
+      }}
     >
-      <button type="button" className={ROW_CLASS} style={indent(depth)} onClick={onOpen}>
-        {content}
+      <button
+        type="button"
+        className={cn(ROW_CLASS, other && 'cursor-default text-muted-foreground')}
+        style={indent(depth)}
+        title={other ? 'A broken link, a link outside this folder, or a special file' : undefined}
+        onClick={onClick}
+      >
+        {/* The chevron's width, so a file's icon lines up with its sibling folders' icons. */}
+        <span className="size-4 shrink-0" />
+        {picked !== null ? (
+          <PickBox picked={picked} />
+        ) : other ? (
+          <FileQuestionIcon className="size-4 shrink-0 text-muted-foreground" />
+        ) : (
+          <EntryIcon name={entry.name} />
+        )}
+        <span className={cn('min-w-0 flex-1 wrap-anywhere', mark && GIT_MARK_STYLE[mark].text)}>{entry.name}</span>
+        {entry.kind === 'file' ? (
+          <span className="shrink-0 text-muted-foreground text-xs tabular-nums">{formatSize(entry.size)}</span>
+        ) : null}
+        {mark ? <GitMarkDot mark={mark} title={GIT_MARK_STYLE[mark].file} /> : null}
       </button>
-      {download}
+      {picked === null ? <FileMenuButton menu={menu} target={{ path, kind: entry.kind }} /> : null}
     </div>
   );
 }
@@ -661,7 +925,6 @@ function DownloadButton({
   path,
   title,
   className,
-  revealOnHover = false,
   children,
 }: {
   machineId: string;
@@ -669,8 +932,6 @@ function DownloadButton({
   path: string;
   title: string;
   className?: string;
-  /** For a tree row: hidden until the row is hovered where there is a mouse, and while it runs. */
-  revealOnHover?: boolean;
   /** A label turns the icon button into an outlined one. */
   children?: ReactNode;
 }) {
@@ -689,12 +950,7 @@ function DownloadButton({
     <Button
       variant={children ? 'outline' : 'ghost'}
       size={children ? 'default' : 'icon'}
-      className={cn(
-        className,
-        revealOnHover &&
-          !pending &&
-          'opacity-0 focus-visible:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100',
-      )}
+      className={className}
       title={title}
       disabled={pending}
       onClick={() => void start()}

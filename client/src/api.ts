@@ -20,6 +20,7 @@ import {
   type GitRemoteResponse,
   type GitStatusResponse,
   type EffortLevel,
+  FILE_UPLOAD_MAX_BYTES,
   IMAGE_REFS_PARAM,
   LAST_EVENT_ID_PARAM,
   type MachineInfo,
@@ -86,15 +87,17 @@ export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
     if (error instanceof DOMException && error.name === 'AbortError') throw error;
     throw networkError();
   }
-  const text = await res.text();
-  let json: unknown;
-  try {
-    json = text === '' ? undefined : JSON.parse(text);
-  } catch {
-    json = undefined;
-  }
+  const json = parseJson(await res.text());
   if (!res.ok) throw apiErrorOf(json, res.status);
   return json as T;
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return text === '' ? undefined : JSON.parse(text);
+  } catch {
+    return undefined;
+  }
 }
 
 function networkError(): ApiError {
@@ -350,4 +353,48 @@ export async function downloadProjectPath(m: string, pid: string, path: string):
   document.body.append(link);
   link.click();
   link.remove();
+}
+
+export const createProjectEntry = (m: string, pid: string, path: string, kind: 'dir' | 'file') =>
+  api<OkResponse>(machinePath(m, M.fileCreate(pid)), { method: 'POST', body: { path, kind } });
+export const moveProjectEntry = (m: string, pid: string, from: string, to: string) =>
+  api<OkResponse>(machinePath(m, M.fileMove(pid)), { method: 'POST', body: { from, to } });
+export const deleteProjectEntry = (m: string, pid: string, path: string) =>
+  api<OkResponse>(withQuery(machinePath(m, M.files(pid)), { path }), { method: 'DELETE' });
+
+/** Sends one file as the raw request body. An XMLHttpRequest because `fetch` reports no upload progress. */
+export function uploadProjectFile(
+  m: string,
+  pid: string,
+  path: string,
+  file: File,
+  options: { overwrite: boolean; signal: AbortSignal; onProgress: (sentBytes: number) => void },
+): Promise<void> {
+  const { overwrite, signal, onProgress } = options;
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted();
+    if (file.size > FILE_UPLOAD_MAX_BYTES) {
+      throw new ApiError('file_too_large', `It is larger than ${FILE_UPLOAD_MAX_BYTES / 1024 ** 3} GiB.`, 413);
+    }
+    const xhr = new XMLHttpRequest();
+    const query = { path, size: String(file.size), overwrite: overwrite ? 'true' : undefined };
+    xhr.open('PUT', withQuery(machinePath(m, M.fileUpload(pid)), query));
+    xhr.setRequestHeader('accept', 'application/json');
+    xhr.setRequestHeader('content-type', 'application/octet-stream');
+    xhr.upload.onprogress = (event) => onProgress(event.loaded);
+    const abort = () => xhr.abort();
+    signal.addEventListener('abort', abort);
+    xhr.onloadend = () => signal.removeEventListener('abort', abort);
+    xhr.onabort = () => reject(signal.reason);
+    xhr.onerror = () => reject(networkError());
+    xhr.onload = () => {
+      const json = parseJson(xhr.responseText);
+      if (xhr.status >= 200 && xhr.status < 300) resolve();
+      // Every refusal of ours has a JSON body, so a bare 413 is the reverse proxy's own limit.
+      else if (xhr.status === 413 && json === undefined) {
+        reject(new ApiError('proxy_body_limit', 'The reverse proxy does not accept uploads this large.', 413));
+      } else reject(apiErrorOf(json, xhr.status));
+    };
+    xhr.send(file);
+  });
 }

@@ -47,6 +47,9 @@ export const ROUTES = {
     fileRaw: (pid: string) => `/projects/${seg(pid)}/files/raw`,
     filePage: (pid: string, path: string) => `/projects/${seg(pid)}/files/page/${path.split('/').map(seg).join('/')}`,
     fileDownload: (pid: string) => `/projects/${seg(pid)}/files/download`,
+    fileCreate: (pid: string) => `/projects/${seg(pid)}/files/create`,
+    fileMove: (pid: string) => `/projects/${seg(pid)}/files/move`,
+    fileUpload: (pid: string) => `/projects/${seg(pid)}/files/upload`,
     sessions: (pid: string) => `/projects/${seg(pid)}/sessions`,
     session: (pid: string, sid: string) => `/projects/${seg(pid)}/sessions/${seg(sid)}`,
     fork: (pid: string, sid: string) => `/projects/${seg(pid)}/sessions/${seg(sid)}/fork`,
@@ -508,6 +511,17 @@ export const FILE_PAGE_SANDBOX =
 export const FILES_ZIP_MAX_ENTRIES = 50_000;
 /** A folder zip whose files add up past this is refused; it keeps every offset under zip's 4 GiB limit. */
 export const FILES_ZIP_MAX_BYTES = 2 * 1024 * 1024 * 1024;
+/** The arcremote version that added creating, uploading, moving and deleting project files. */
+export const FILES_WRITE_SINCE = '1.8.5';
+/** An uploaded file past this is refused; the server's request body cap is the same. */
+export const FILE_UPLOAD_MAX_BYTES = 2 * 1024 * 1024 * 1024;
+
+/** `path` is the new entry's own path; its folder must exist and its name must be free. */
+export const CreateProjectEntryRequest = z.object({ path: z.string().min(1), kind: z.enum(['dir', 'file']) });
+export type CreateProjectEntryRequest = z.infer<typeof CreateProjectEntryRequest>;
+/** Renames or moves a file or folder; `to` is its whole new path, which must be free. */
+export const MoveProjectEntryRequest = z.object({ from: z.string().min(1), to: z.string().min(1) });
+export type MoveProjectEntryRequest = z.infer<typeof MoveProjectEntryRequest>;
 
 export const ProjectFileEntry = z.object({
   name: z.string(),

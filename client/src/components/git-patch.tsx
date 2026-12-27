@@ -1,6 +1,12 @@
-import type { GitDiffResponse } from '@arcremote/shared/api';
+import type { GitDiffResponse, GitStatusResponse } from '@arcremote/shared/api';
+import { useQuery } from '@tanstack/react-query';
+import { errorMessage, gitDiff, qk } from '@/api';
+import { Button } from '@/components/ui/button';
 import { CodeBlock, CodeBlockContent, CodeBlockLine } from '@/components/ui/code-block';
+import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
+
+export type GitFile = GitStatusResponse['files'][number];
 
 export function GitPatch({ diff, className }: { diff: GitDiffResponse; className?: string }) {
   if (diff.patch === '') return <p className="text-muted-foreground text-xs">No textual diff.</p>;
@@ -39,4 +45,59 @@ function DiffLine({ line, header }: { line: string; header: boolean }) {
   if (line.startsWith('-')) return <CodeBlockLine variant="removed">{line.slice(1)}</CodeBlockLine>;
   if (line.startsWith(' ')) return <CodeBlockLine>{line.slice(1)}</CodeBlockLine>;
   return <CodeBlockLine className="text-muted-foreground">{line}</CodeBlockLine>;
+}
+
+/** What changed in one file of the status: its staged part, then the part not staged. */
+export function FileDiffs({ machineId, projectId, file }: { machineId: string; projectId: string; file: GitFile }) {
+  const untracked = file.index === '?' || file.worktree === '?';
+  const staged = !untracked && file.index !== '.';
+  const unstaged = !untracked && file.worktree !== '.';
+  if (untracked) {
+    return <p className="px-3 pb-3 text-muted-foreground text-xs">New file, not tracked yet. There is no diff.</p>;
+  }
+  return (
+    <div className="flex min-w-0 flex-col gap-2 px-3 pb-3">
+      {staged ? <FileDiff machineId={machineId} projectId={projectId} path={file.path} staged label="Staged" /> : null}
+      {unstaged ? (
+        <FileDiff machineId={machineId} projectId={projectId} path={file.path} staged={false} label="Not staged" />
+      ) : null}
+    </div>
+  );
+}
+
+function FileDiff({
+  machineId,
+  projectId,
+  path,
+  staged,
+  label,
+}: {
+  machineId: string;
+  projectId: string;
+  path: string;
+  staged: boolean;
+  label: string;
+}) {
+  const diff = useQuery({
+    queryKey: qk.gitDiff(machineId, projectId, path, staged),
+    queryFn: () => gitDiff(machineId, projectId, path, staged),
+  });
+
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <div className="text-muted-foreground text-xs">{label}</div>
+      {diff.isPending ? (
+        <Skeleton className="h-24 w-full" />
+      ) : diff.isError ? (
+        <div className="flex flex-col items-start gap-2">
+          <p className="break-words text-destructive text-xs">{errorMessage(diff.error)}</p>
+          <Button variant="outline" className="h-10 md:h-8" onClick={() => diff.refetch()}>
+            Try again
+          </Button>
+        </div>
+      ) : (
+        <GitPatch diff={diff.data} />
+      )}
+    </div>
+  );
 }

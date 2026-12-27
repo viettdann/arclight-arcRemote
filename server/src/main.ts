@@ -1,5 +1,5 @@
 import { resolve } from 'node:path';
-import { type ApiErrorBody, type HealthResponse, MAX_IMAGE_BYTES, MAX_IMAGES, ROUTES } from '@arcremote/shared/api';
+import { type ApiErrorBody, FILE_UPLOAD_MAX_BYTES, type HealthResponse, ROUTES } from '@arcremote/shared/api';
 import { TUNNEL_PATH } from '@arcremote/shared/tunnel';
 import { serveStatic } from '@hono/bun';
 import type { Server, WebSocketHandler } from 'bun';
@@ -121,8 +121,8 @@ export function serveOptions(
   return {
     // SSE connections idle between events; Bun's default 10s idle timeout would cut them.
     idleTimeout: 0,
-    // A message may carry MAX_IMAGES images of MAX_IMAGE_BYTES each; the machine enforces the per-image limits and answers with its own codes.
-    maxRequestBodySize: MAX_IMAGES * MAX_IMAGE_BYTES + 1024 * 1024,
+    // One cap for every route, so it is the largest one's; the machine proxy holds every other route to a message's size.
+    maxRequestBodySize: FILE_UPLOAD_MAX_BYTES,
     fetch: (req, server) =>
       new URL(req.url).pathname === TUNNEL_PATH ? upgradeTunnel(registry, req, server) : fetch(req),
     websocket: registry.websocket,
