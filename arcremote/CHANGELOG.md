@@ -2,6 +2,10 @@
 
 ## 1.8.6
 
+### Changed
+
+- Machines run Claude Code 2.1.358 (Claude Agent SDK 0.3.358) and download it on start.
+
 ### Fixed
 
 - A session reports its model as soon as its process starts. One whose model was changed while it was stopped no longer shows the previous model until its first turn begins.
