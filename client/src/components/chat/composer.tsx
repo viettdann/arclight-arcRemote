@@ -1,5 +1,6 @@
 import {
   DEFAULT_MODEL_VALUE,
+  defaultModel,
   EFFORT_LEVELS,
   type EffortLevel,
   EffortLevelSchema,
@@ -223,6 +224,10 @@ function failed(title: string) {
   return (error: unknown) => toast.add({ type: 'error', title, description: errorMessage(error) });
 }
 
+const MODELS_STALE_MS = 5 * 60_000;
+
+type SessionSettings = Pick<SessionSummary, 'permissionMode' | 'model' | 'effort'>;
+
 // The list is cached under a key the sidebar shares; adding the new session keeps the chat route from reading a stale list.
 function addSessionToCache(
   queryClient: QueryClient,
@@ -230,11 +235,12 @@ function addSessionToCache(
   projectId: string,
   sessionId: string,
   summary: string,
+  settings: SessionSettings,
 ): void {
   const key = qk.sessions(machineId, projectId);
   queryClient.setQueryData<SessionSummary[]>(key, (old) => {
     if (!old || old.some((session) => session.sessionId === sessionId)) return old;
-    return [...old, { sessionId, kind: 'web', summary, lastModified: Date.now(), state: null }];
+    return [...old, { sessionId, kind: 'web', summary, lastModified: Date.now(), state: null, ...settings }];
   });
   void queryClient.invalidateQueries({ queryKey: key });
 }
@@ -247,7 +253,14 @@ function useFork(machineId: string, projectId: string, sessionId: string | null,
       return forkSession(machineId, projectId, sessionId);
     },
     onSuccess: (fork) => {
-      addSessionToCache(queryClient, machineId, projectId, fork.sessionId, '');
+      const source = queryClient
+        .getQueryData<SessionSummary[]>(qk.sessions(machineId, projectId))
+        ?.find((session) => session.sessionId === sessionId);
+      addSessionToCache(queryClient, machineId, projectId, fork.sessionId, '', {
+        permissionMode: source?.permissionMode,
+        model: source?.model,
+        effort: source?.effort,
+      });
       onForked(fork.sessionId);
     },
     onError: failed('Could not fork the session'),
@@ -478,7 +491,7 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
     modeOverride && modeOverride.base === state.permissionMode
       ? modeOverride.value
       : (reportedMode ?? stored?.permissionMode ?? DEFAULT_MODE);
-  const model =
+  const ownModel =
     modelOverride && modelOverride.base === state.model
       ? modelOverride.value
       : (reportedModel ?? stored?.model ?? null);
@@ -503,21 +516,31 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
     queryFn: () => listModels(machineId),
     enabled: state.models.length === 0,
     retry: false,
-    // An empty list is read again on the next mount: a session started since then has stored one.
-    staleTime: (query) => ((query.state.data?.length ?? 0) > 0 ? Number.POSITIVE_INFINITY : 0),
+    // An empty list is read again on the next mount: a session started since then has stored one. A full one ages, as an alias names a newer model after an update.
+    staleTime: (query) => ((query.state.data?.length ?? 0) > 0 ? MODELS_STALE_MS : 0),
   });
   const reportedModels: ModelsResponse = state.models.length > 0 ? state.models : (knownModels.data ?? []);
   const models = latestModels(reportedModels);
-  // A session can run a model the picker no longer lists (an older version, `default`); it still gets its name, and the tick goes to the listed entry it resolves to.
-  const runningModel = reportedModels.find((entry) =>
-    model === null ? entry.value === DEFAULT_MODEL_VALUE : entry.value === model || entry.resolvedModel === model,
-  );
+  // Until the session list is read, a session that reported no model may still have one stored.
+  const modelPending = sessionId !== null && ownModel === null && sessions.isPending;
+  // A session with no model of its own would run whatever the machine's settings hold, so the one shown here is sent with its next message.
+  const model =
+    (ownModel === null || ownModel === DEFAULT_MODEL_VALUE) && !modelPending
+      ? (defaultModel(reportedModels)?.value ?? ownModel)
+      : ownModel;
+  // A session can run a model the picker no longer lists, such as an older version; it still gets its name, and the tick goes to the listed entry it resolves to.
+  const runningModel =
+    reportedModels.find((entry) => entry.value === model) ??
+    reportedModels.find((entry) => entry.value !== DEFAULT_MODEL_VALUE && entry.resolvedModel === model);
   const currentModel =
     models.find((entry) => entry.value === runningModel?.value) ??
     models.find(
       (entry) => runningModel?.resolvedModel !== undefined && entry.resolvedModel === runningModel.resolvedModel,
     );
-  const modelLabel = (currentModel ?? runningModel)?.displayName ?? model ?? 'Default';
+  const modelLabel =
+    (currentModel ?? runningModel)?.displayName ??
+    model ??
+    (modelPending || (state.models.length === 0 && knownModels.isPending) ? '…' : 'Default');
   const effortLevelsOf = (entry: ModelsResponse[number] | undefined): EffortLevel[] =>
     EFFORT_LEVELS.filter((level) => entry?.supportedEffortLevels?.includes(level));
   const effortLevels = effortLevelsOf(currentModel ?? runningModel);
@@ -628,17 +651,18 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
   });
 
   const send = useMutation({
-    mutationFn: async (outgoing: Outgoing): Promise<{ created: string | null }> => {
+    mutationFn: async (
+      outgoing: Outgoing,
+    ): Promise<{ created: { sessionId: string; settings: SessionSettings } | null }> => {
       const message = { text: outgoing.text, images: outgoing.images.map((image) => image.file) };
       if (sessionId === null) {
-        const created = await createSession(machineId, projectId, message, {
-          permissionMode: mode,
-          model: modelOverride?.value,
-          effort: shownEffort ?? undefined,
-        });
-        return { created: created.sessionId };
+        const settings = { permissionMode: mode, model: model ?? undefined, effort: shownEffort ?? undefined };
+        const created = await createSession(machineId, projectId, message, settings);
+        return { created: { sessionId: created.sessionId, settings } };
       }
-      if (rememberedEffort !== null) {
+      if (model !== null && model !== ownModel) {
+        await setModel(machineId, projectId, sessionId, model, shownEffort);
+      } else if (rememberedEffort !== null) {
         try {
           await setEffort(machineId, projectId, sessionId, rememberedEffort);
         } catch (error) {
@@ -666,8 +690,8 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
         return;
       }
       closeDraft();
-      addSessionToCache(queryClient, machineId, projectId, created, outgoing.text);
-      onCreated?.(created);
+      addSessionToCache(queryClient, machineId, projectId, created.sessionId, outgoing.text, created.settings);
+      onCreated?.(created.sessionId);
     },
     onError: (error, outgoing) => {
       if (error instanceof ApiError && error.code === 'session_changed_outside' && !outgoing.force) {

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { latestModels } from '../src/api';
+import { defaultModel, latestModels } from '../src/api';
 
 const entry = (value: string, resolvedModel?: string) => ({ value, resolvedModel });
 
@@ -36,9 +36,20 @@ test('latestModels groups 1M variants as their own family and reads no version f
   expect(picked.map((model) => model.value)).toEqual(['opus', 'opus[1m]']);
 });
 
-test('latestModels keeps a default that resolves to a model no kept entry lists', () => {
-  const picked = latestModels([entry('default', 'claude-opus-4-8'), entry('opus', 'claude-opus-5-5')]);
-  expect(picked.map((model) => model.value)).toEqual(['default', 'opus']);
+test('a default on an older version of a listed family gives way to the newest entry of that family', () => {
+  const models = [
+    entry('default', 'claude-opus-5-5'),
+    entry('fable', 'claude-fable-5-2'),
+    entry('claude-opus-5-5', 'claude-opus-5-5'),
+    entry('opus', 'claude-opus-5-6'),
+  ];
+  expect(latestModels(models).map((model) => model.value)).toEqual(['fable', 'opus']);
+  expect(defaultModel(models)?.value).toBe('opus');
+});
+
+test('defaultModel is the default itself when no other entry covers its family', () => {
+  expect(defaultModel([entry('default', 'claude-opus-5-5'), entry('glm-4.6')])?.value).toBe('default');
+  expect(defaultModel([entry('default'), entry('glm-4.6')])?.value).toBe('default');
 });
 
 test('latestModels keeps a default no other entry covers and every non-Claude id', () => {

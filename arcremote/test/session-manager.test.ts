@@ -19,6 +19,7 @@ import {
   putKnownTerminalCommands,
   recordClaudeUsageSample,
   setWebSessionEffort,
+  setWebSessionModel,
 } from '../src/db';
 import type { QueryFn } from '../src/session/live-session';
 import { eventStream } from '../src/session/sse';
@@ -254,6 +255,23 @@ test('an effort changed while the session is stopped is what the next process an
   expect(reset.at(-1)).toBeNull();
   processes[2]?.exit();
   await third.closed;
+  await manager.closeAll();
+});
+
+test('a model changed while the session is stopped is what the next process and its log report before any turn', async () => {
+  const { db, manager, processes } = setup();
+  const first = await manager.ensureLive(DIR, SID, { create: { permissionMode: 'default', model: 'fable' } });
+  processes[0]?.emit({ type: 'system', subtype: 'init', model: 'claude-fable-5-2', permissionMode: 'default' });
+  await delivered();
+  processes[0]?.exit();
+  await first.closed;
+
+  setWebSessionModel(db, SID, 'opus');
+  await manager.ensureLive(DIR, SID);
+  const log = (await manager.open(DIR, SID)).since(0);
+
+  expect(processes[1]?.options.model).toBe('opus');
+  expect(reduceSessionBatch(initialSessionState, log).model).toBe('opus');
   await manager.closeAll();
 });
 

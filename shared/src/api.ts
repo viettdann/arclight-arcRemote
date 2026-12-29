@@ -220,6 +220,10 @@ function parseModelId(id: string): { family: string; version: number[] } {
   };
 }
 
+function modelFamily(entry: { value: string; resolvedModel?: string }): string {
+  return parseModelId(entry.resolvedModel ?? entry.value).family;
+}
+
 function compareModelVersion(a: number[], b: number[]): number {
   for (let i = 0; i < Math.max(a.length, b.length); i++) {
     const diff = (a[i] ?? 0) - (b[i] ?? 0);
@@ -228,7 +232,7 @@ function compareModelVersion(a: number[], b: number[]): number {
   return 0;
 }
 
-/** The newest entry of each Claude family (`claude-opus-4-8` and `claude-opus-5-5` are one family, `claude-opus-5-5[1m]` another); `default` stays unless a kept entry resolves to the same model, and other ids pass through. */
+/** The newest entry of each Claude family (`claude-opus-4-8` and `claude-opus-5-5` are one family, `claude-opus-5-5[1m]` another); `default` stays only while no other entry covers its family, and other ids pass through. */
 export function latestModels<T extends { value: string; resolvedModel?: string }>(models: T[]): T[] {
   const best = new Map<string, { entry: T; version: number[] }>();
   const defaults: T[] = [];
@@ -241,11 +245,15 @@ export function latestModels<T extends { value: string; resolvedModel?: string }
     const held = best.get(family);
     if (!held || compareModelVersion(version, held.version) > 0) best.set(family, { entry, version });
   }
-  const kept = [...best.values()].map((held) => held.entry);
-  const shownDefaults = defaults.filter(
-    (entry) => !kept.some((other) => other.resolvedModel !== undefined && other.resolvedModel === entry.resolvedModel),
-  );
-  return [...shownDefaults, ...kept];
+  const shownDefaults = defaults.filter((entry) => !best.has(modelFamily(entry)));
+  return [...shownDefaults, ...[...best.values()].map((held) => held.entry)];
+}
+
+/** The `latestModels` entry for a session that has no model of its own: the newest of the family Claude Code's default belongs to. */
+export function defaultModel<T extends { value: string; resolvedModel?: string }>(models: T[]): T | undefined {
+  const fallback = models.find((entry) => entry.value === DEFAULT_MODEL_VALUE);
+  if (!fallback) return undefined;
+  return latestModels(models).find((entry) => modelFamily(entry) === modelFamily(fallback));
 }
 
 export const DirsResponse = z.object({

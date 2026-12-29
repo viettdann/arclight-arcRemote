@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.6
+
+### Fixed
+
+- A session reports its model as soon as its process starts. One whose model was changed while it was stopped no longer shows the previous model until its first turn begins.
+
 ## 1.8.5
 
 ### Added

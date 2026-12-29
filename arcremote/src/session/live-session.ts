@@ -236,6 +236,9 @@ export class LiveSession {
     this.query = options.query({ prompt: this.input, options: queryOptions });
     void this.consume();
     void this.announceCapabilities();
+    // An adopted log would keep the model it held before a change made while stopped until the first turn's `init`.
+    if (this.model !== null)
+      this.appendSynthetic({ type: 'system', subtype: 'status', status: null, model: this.model });
     // The CLI reports no effort of its own, so an adopted log would keep the level it held before a change made while stopped.
     this.appendSynthetic({ type: 'system', subtype: 'status', status: null, effort: this.effort });
   }
