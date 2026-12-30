@@ -9,6 +9,7 @@
 ### Fixed
 
 - A `HEAD` request to a streaming route (`GET /events`, a session's event stream, file downloads) no longer leaves the stream running on the machine; hono is upgraded to 5.0.5.
+- Pictures in an earlier part of a compacted session load at once after that part is opened, instead of rereading the whole transcript for each one, and pictures sent there as queued attachments no longer answer `image_not_found`.
 
 ## 1.9.1
 

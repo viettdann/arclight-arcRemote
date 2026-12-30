@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, jest, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,6 +8,7 @@ import { initialSessionState, reduceSession, type SessionState } from '@arcremot
 import { openDb, putTaskEvent, type TaskEventMessage } from '../src/db';
 import { loadHistory, loadHistoryBefore, readStoredEntry, sdkHistoryReaders } from '../src/session/history';
 import { imageAt } from '../src/session/image-refs';
+import { SessionError, SessionManager } from '../src/session/session-manager';
 
 const SID = '22222222-2222-4222-8222-222222222222';
 const DIR = '/project';
@@ -155,4 +156,113 @@ test('an image from before a compaction, or inside a subagent, is found in the s
   expect(await stored('r1')).toEqual({ mediaType: 'image/png', data: 'MAIN' });
   expect(await stored('early-u')).toEqual({ mediaType: 'image/png', data: 'early' });
   expect(await stored('missing')).toBeNull();
+});
+
+// A queued prompt with a picture is stored as an attachment; the reader gives its message the attachment's `source_uuid`.
+function writeQueuedSession(): void {
+  const config = mkdtempSync(join(tmpdir(), 'arcremote-history-'));
+  dirs.push(config);
+  process.env.CLAUDE_CONFIG_DIR = config;
+  const project = join(config, 'projects', '-project');
+  const image = (data: string) => ({ type: 'image', source: { type: 'base64', media_type: 'image/webp', data } });
+  const main = [
+    user('q1', null, 'first question'),
+    assistant('qa1', 'q1', [{ type: 'text', text: 'working' }]),
+    entry('attachment', 'att', 'qa1', {
+      attachment: {
+        type: 'queued_command',
+        prompt: [image('QUEUED'), { type: 'text', text: 'look at this' }],
+        source_uuid: 'queued',
+        commandMode: 'prompt',
+      },
+    }),
+    assistant('qa2', 'att', [{ type: 'text', text: 'seen it' }]),
+    boundary('qb1', 'qa2', 100),
+    user('qc1', 'qb1', 'summary', { isCompactSummary: true }),
+    user('q2', 'qc1', [image('LATE')]),
+    assistant('qa3', 'q2', [{ type: 'text', text: 'late answer' }]),
+  ];
+  mkdirSync(project, { recursive: true });
+  writeFileSync(join(project, `${SID}.jsonl`), `${main.map((e) => JSON.stringify(e)).join('\n')}\n`);
+}
+
+function countingManager(): { manager: SessionManager; imports: () => number } {
+  let calls = 0;
+  const manager = new SessionManager({
+    db: openDb(':memory:'),
+    machineId: 'test-machine',
+    clientApp: 'arcremote/test',
+    sdk: {
+      importSessionToStore: (...args) => {
+        calls += 1;
+        return sdkHistoryReaders.importSessionToStore(...args);
+      },
+    },
+  });
+  return {
+    manager,
+    imports: () => {
+      const seen = calls;
+      calls = 0;
+      return seen;
+    },
+  };
+}
+
+test('an image sent as a queued attachment is found in the stored transcript by its message uuid', async () => {
+  writeQueuedSession();
+  const found = await readStoredEntry(SID, DIR, 'queued', sdkHistoryReaders);
+  expect(imageAt(found, 0)).toEqual({ mediaType: 'image/webp', data: 'QUEUED' });
+});
+
+test('after an earlier stretch is read, its images come from memory without reading the transcript again', async () => {
+  writeSession();
+  const { manager, imports } = countingManager();
+  await manager.historyBefore(DIR, SID, 'b1');
+  imports();
+  expect(await manager.image(DIR, SID, 'r1', 0)).toEqual({ mediaType: 'image/png', data: 'MAIN' });
+  expect(await manager.image(DIR, SID, 'early-u', 0)).toEqual({ mediaType: 'image/png', data: 'early' });
+  expect(imports()).toBe(0);
+});
+
+test('a queued attachment image in an earlier stretch is served after the stretch is read', async () => {
+  writeQueuedSession();
+  const { manager, imports } = countingManager();
+  await manager.historyBefore(DIR, SID, 'qb1');
+  imports();
+  expect(await manager.image(DIR, SID, 'queued', 0)).toEqual({ mediaType: 'image/webp', data: 'QUEUED' });
+  expect(imports()).toBe(0);
+});
+
+test('an image in the log a viewer reads comes from the log', async () => {
+  writeQueuedSession();
+  const { manager, imports } = countingManager();
+  await manager.open(DIR, SID);
+  imports();
+  expect(await manager.image(DIR, SID, 'q2', 0)).toEqual({ mediaType: 'image/webp', data: 'LATE' });
+  expect(imports()).toBe(0);
+});
+
+test('an earlier stretch image dropped from memory after its retention is read from the transcript again', async () => {
+  writeSession();
+  const { manager, imports } = countingManager();
+  jest.useFakeTimers();
+  try {
+    await manager.historyBefore(DIR, SID, 'b1');
+    imports();
+    jest.advanceTimersByTime(10 * 60_000);
+  } finally {
+    jest.useRealTimers();
+  }
+  expect(await manager.image(DIR, SID, 'r1', 0)).toEqual({ mediaType: 'image/png', data: 'MAIN' });
+  expect(imports()).toBe(1);
+});
+
+test('an image no message holds is not found', async () => {
+  writeSession();
+  const { manager } = countingManager();
+  await manager.historyBefore(DIR, SID, 'b1');
+  const error = await manager.image(DIR, SID, 'missing', 0).catch((e: unknown) => e);
+  expect(error).toBeInstanceOf(SessionError);
+  expect(error).toMatchObject({ code: 'image_not_found', status: 404 });
 });

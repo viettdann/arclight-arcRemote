@@ -42,7 +42,7 @@ function withCompaction(message: SessionMessage, boundary: SessionStoreEntry): S
   } as SessionMessage;
 }
 
-/** The stored entry with this uuid, in the session's own transcript or one of its subagents'. */
+/** The stored entry with this uuid, or the attachment a message with it was made from, in the session's own transcript or one of its subagents'. */
 export async function readStoredEntry(
   sessionId: string,
   dir: string,
@@ -50,14 +50,27 @@ export async function readStoredEntry(
   read: HistoryReaders,
 ): Promise<SessionStoreEntry | undefined> {
   let found: SessionStoreEntry | undefined;
+  let fromAttachment: SessionStoreEntry | undefined;
   const find: SessionStore = {
     append: async (_key, batch) => {
-      found ??= batch.find((entry) => entry.uuid === uuid);
+      for (const entry of batch) {
+        const { attachment } = entry;
+        if (entry.uuid === uuid) found ??= entry;
+        // The reader turns a queued attachment into a user message with the attachment's `source_uuid`, which no stored entry has as its uuid.
+        else if (
+          entry.type === 'attachment' &&
+          isObject(attachment) &&
+          attachment.source_uuid === uuid &&
+          Array.isArray(attachment.prompt)
+        ) {
+          fromAttachment ??= { ...entry, message: { role: 'user', content: attachment.prompt } };
+        }
+      }
     },
     load: async () => null,
   };
   await read.importSessionToStore(sessionId, find, { dir });
-  return found;
+  return found ?? fromAttachment;
 }
 
 async function readEntries(sessionId: string, dir: string, read: HistoryReaders): Promise<SessionStoreEntry[]> {

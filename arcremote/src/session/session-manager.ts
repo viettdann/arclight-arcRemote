@@ -43,6 +43,9 @@ export { SessionError } from './live-session';
 
 const IDLE_CLOSE_MS = 10 * 60_000;
 const COLD_GRACE_MS = 5_000;
+// Pictures of earlier stretches `historyBefore` returned, kept per session for the image route until no request has hit them for the TTL.
+const STRETCH_IMAGES_MAX = 3;
+const STRETCH_IMAGES_TTL_MS = 10 * 60_000;
 const PROBE_TIMEOUT_MS = 60_000;
 // Each read starts a Claude Code process, so viewers polling the ring share one read per window.
 export const USAGE_TTL_MS = 5 * 60_000;
@@ -116,6 +119,7 @@ export interface SessionManagerOptions {
     getSessionInfo?: typeof getSessionInfo;
     listSubagents?: HistoryReaders['listSubagents'];
     getSubagentMessages?: HistoryReaders['getSubagentMessages'];
+    importSessionToStore?: HistoryReaders['importSessionToStore'];
   };
 }
 
@@ -148,6 +152,11 @@ export class SessionManager {
   // Logs of sessions that are not live, kept while someone is subscribed.
   private readonly cold = new Map<string, SessionLog>();
   private readonly loading = new Map<string, Promise<SessionLog>>();
+  // By session id, then boundary uuid, least recently used first: the stretch's messages that carry a picture, by uuid.
+  private readonly stretchImages = new Map<
+    string,
+    { stretches: Map<string, Map<string, SessionMessage>>; timer: ReturnType<typeof setTimeout> }
+  >();
   private probingModels: Promise<ModelInfo[]> | undefined;
   // By project dir: the last list a probe or a live session there reported, and the probe in flight.
   private readonly cachedCommands = new Map<string, { commands: SlashCommand[]; at: number }>();
@@ -171,7 +180,7 @@ export class SessionManager {
       getSessionMessages: this.readMessages,
       listSubagents: options.sdk?.listSubagents ?? sdkHistoryReaders.listSubagents,
       getSubagentMessages: options.sdk?.getSubagentMessages ?? sdkHistoryReaders.getSubagentMessages,
-      importSessionToStore: sdkHistoryReaders.importSessionToStore,
+      importSessionToStore: options.sdk?.importSessionToStore ?? sdkHistoryReaders.importSessionToStore,
     };
   }
 
@@ -419,15 +428,24 @@ export class SessionManager {
     if (messages === null) {
       throw new SessionError('compaction_not_found', 404, 'This session has no compaction with that id.');
     }
+    const stretches = this.stretchImages.get(sessionId)?.stretches ?? new Map<string, Map<string, SessionMessage>>();
+    stretches.delete(boundaryUuid);
+    stretches.set(boundaryUuid, new Map(messages.filter((m) => imageAt(m, 0) !== null).map((m) => [m.uuid, m])));
+    for (const oldest of stretches.keys()) {
+      if (stretches.size <= STRETCH_IMAGES_MAX) break;
+      stretches.delete(oldest);
+    }
+    this.retainStretchImages(sessionId, stretches);
     return messages;
   }
 
-  /** The image a `ref` source names: from the log a viewer is reading, else from the stored transcript. */
+  /** The image a `ref` source names: from the log a viewer is reading, an earlier stretch read lately, else the stored transcript. */
   async image(dir: string, sessionId: string, uuid: string, index: number): Promise<StoredImage> {
     const log = this.lives.get(sessionId)?.log ?? this.cold.get(sessionId);
     const logged = log?.message(uuid);
     const image =
       (logged === undefined ? null : imageAt(logged, index)) ??
+      this.stretchImage(sessionId, uuid, index) ??
       imageAt(await readStoredEntry(sessionId, dir, uuid, this.readHistory), index);
     if (image === null) throw new SessionError('image_not_found', 404, 'This image is no longer in the session.');
     return image;
@@ -666,6 +684,27 @@ export class SessionManager {
     };
     log.onEmpty = dropLater;
     if (log.subscriberCount === 0) dropLater();
+  }
+
+  private stretchImage(sessionId: string, uuid: string, index: number): StoredImage | null {
+    const kept = this.stretchImages.get(sessionId);
+    if (kept === undefined) return null;
+    for (const [boundaryUuid, images] of kept.stretches) {
+      const message = images.get(uuid);
+      if (message === undefined) continue;
+      kept.stretches.delete(boundaryUuid);
+      kept.stretches.set(boundaryUuid, images);
+      this.retainStretchImages(sessionId, kept.stretches);
+      return imageAt(message, index);
+    }
+    return null;
+  }
+
+  private retainStretchImages(sessionId: string, stretches: Map<string, Map<string, SessionMessage>>): void {
+    clearTimeout(this.stretchImages.get(sessionId)?.timer);
+    const timer = setTimeout(() => this.stretchImages.delete(sessionId), STRETCH_IMAGES_TTL_MS);
+    timer.unref?.();
+    this.stretchImages.set(sessionId, { stretches, timer });
   }
 
   private async hasTranscript(dir: string, sessionId: string): Promise<boolean> {
