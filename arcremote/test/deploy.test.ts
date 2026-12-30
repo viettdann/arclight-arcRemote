@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { DeployRun } from '@arcremote/shared/api';
 import { openDb, putDeployCwd, putDeployRun } from '../src/db';
-import { DeployError, DeployRunner } from '../src/deploy';
+import { DeployError, DeployRunner, type GenerateScript } from '../src/deploy';
 
 const dirs: string[] = [];
 
@@ -20,7 +20,13 @@ function fixture() {
   mkdirSync(project);
   mkdirSync(target);
   const db = openDb(':memory:');
-  return { base, project, target, db, deploys: new DeployRunner(db, join(base, 'data')) };
+  const asked: (Parameters<GenerateScript>[0] & PromiseWithResolvers<string>)[] = [];
+  const deploys = new DeployRunner(db, join(base, 'data'), (request) => {
+    const answer = Promise.withResolvers<string>();
+    asked.push({ ...request, ...answer });
+    return answer.promise;
+  });
+  return { base, project, target, db, deploys, asked };
 }
 
 async function codeOf(run: Promise<unknown>): Promise<string> {
@@ -116,4 +122,36 @@ test('removing a project deletes its script and result, but not while the script
   await deploys.remove(project);
   expect(existsSync(scriptPath)).toBe(false);
   expect(await deploys.get(project)).toMatchObject({ script: null, cwd: project, lastRun: null });
+});
+
+test('a generated script waits for the user and reaches the file only when it is saved', async () => {
+  const { project, target, deploys, asked } = fixture();
+  await deploys.save(project, { cwd: target, script: 'old' });
+  await deploys.generate(project, { cwd: target, script: 'my own steps', prompt: 'restart nginx last' });
+  expect(asked[0]?.prompt).toContain('my own steps');
+  expect(asked[0]?.prompt).toContain('restart nginx last');
+  expect(await codeOf(deploys.generate(project, { cwd: target, prompt: 'write it' }))).toBe('deploy_generating');
+  asked[0]?.resolve('new');
+  await waitFor(async () => (await deploys.get(project)).generation?.state === 'done');
+  expect(await deploys.get(project)).toMatchObject({ script: 'old\n', generation: { script: 'new' } });
+
+  expect(await deploys.save(project, { cwd: target, script: 'new' })).toMatchObject({
+    script: 'new\n',
+    generation: null,
+  });
+});
+
+test('a discarded generation is aborted, and its late answer does not replace a newer one', async () => {
+  const { project, target, deploys, asked } = fixture();
+  await deploys.generate(project, { cwd: target, prompt: 'write it' });
+  expect((await deploys.discardGeneration(project)).generation).toBeNull();
+  expect(asked[0]?.abort.signal.aborted).toBe(true);
+
+  await deploys.generate(project, { cwd: target, prompt: 'write it' });
+  asked[0]?.resolve('late');
+  await Bun.sleep(0);
+  expect((await deploys.get(project)).generation?.state).toBe('running');
+  asked[1]?.reject(new Error('Not logged in'));
+  await waitFor(async () => (await deploys.get(project)).generation?.state === 'failed');
+  expect((await deploys.get(project)).generation).toMatchObject({ message: 'Not logged in' });
 });

@@ -45,6 +45,7 @@ export const ROUTES = {
     deploy: (pid: string) => `/projects/${seg(pid)}/deploy`,
     deployRun: (pid: string) => `/projects/${seg(pid)}/deploy/run`,
     deployStop: (pid: string) => `/projects/${seg(pid)}/deploy/stop`,
+    deployGenerate: (pid: string) => `/projects/${seg(pid)}/deploy/generate`,
     files: (pid: string) => `/projects/${seg(pid)}/files`,
     fileText: (pid: string) => `/projects/${seg(pid)}/files/text`,
     fileRaw: (pid: string) => `/projects/${seg(pid)}/files/raw`,
@@ -559,16 +560,34 @@ export const ProjectFileTextResponse = z.object({
 export type ProjectFileTextResponse = z.infer<typeof ProjectFileTextResponse>;
 
 export const DEPLOY_SCRIPT_MAX_CHARS = 100_000;
-/** Without `script` only the folder is saved, leaving the script for Claude to write. */
+export const DEPLOY_PROMPT_MAX_CHARS = 10_000;
+const DeployScriptSchema = z
+  .string()
+  .max(DEPLOY_SCRIPT_MAX_CHARS)
+  .refine((script) => script.trim() !== '');
+
+/** Without `script` only the folder is saved. */
 export const SaveDeployRequest = z.object({
   cwd: z.string().trim().min(1),
-  script: z
-    .string()
-    .max(DEPLOY_SCRIPT_MAX_CHARS)
-    .refine((script) => script.trim() !== '')
-    .optional(),
+  script: DeployScriptSchema.optional(),
 });
 export type SaveDeployRequest = z.infer<typeof SaveDeployRequest>;
+
+/** `script` is the one Claude starts from, saved or not; without it Claude writes a new one. */
+export const GenerateDeployRequest = z.object({
+  cwd: z.string().trim().min(1),
+  script: DeployScriptSchema.optional(),
+  prompt: z.string().trim().min(1).max(DEPLOY_PROMPT_MAX_CHARS),
+});
+export type GenerateDeployRequest = z.infer<typeof GenerateDeployRequest>;
+
+/** A script Claude is writing or has written; it is held in memory and reaches the script file only when the user saves it. */
+export const DeployGeneration = z.discriminatedUnion('state', [
+  z.object({ state: z.literal('running'), cwd: z.string() }),
+  z.object({ state: z.literal('done'), cwd: z.string(), script: z.string() }),
+  z.object({ state: z.literal('failed'), cwd: z.string(), message: z.string() }),
+]);
+export type DeployGeneration = z.infer<typeof DeployGeneration>;
 
 export const DeployRun = z.object({
   /** `interrupted`: arcremote itself stopped before the script ended, so its result is unknown. */
@@ -587,5 +606,7 @@ export const DeployResponse = z.object({
   /** Where the script runs; the project folder until another one is saved. */
   cwd: z.string(),
   lastRun: DeployRun.nullable(),
+  /** Null when there is none, or it was saved or discarded; absent from an older arcremote. */
+  generation: DeployGeneration.nullable().optional(),
 });
 export type DeployResponse = z.infer<typeof DeployResponse>;

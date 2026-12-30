@@ -805,3 +805,21 @@ test('a session compacted while live replays from the compaction with what is st
   await manager.closeAll();
   await open;
 });
+
+test('a deploy script run that ends in an API error fails with its text instead of returning a script', async () => {
+  const { manager, processes } = setup();
+  const run = manager.generateDeployScript({
+    projectPath: DIR,
+    cwd: '/target',
+    prompt: 'write it',
+    abort: new AbortController(),
+  });
+  processes[0]?.emit({
+    type: 'result',
+    subtype: 'success',
+    is_error: true,
+    result: 'API Error: overloaded',
+    structured_output: { script: 'true' },
+  });
+  await expect(run).rejects.toThrow('API Error: overloaded');
+});

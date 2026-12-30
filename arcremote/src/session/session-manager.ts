@@ -33,6 +33,7 @@ import {
   recordClaudeUsageSample,
   setWebSessionLastWrite,
 } from '../db';
+import type { GenerateScript } from '../deploy';
 import { type HistoryReaders, loadHistory, loadHistoryBefore, readStoredEntry, sdkHistoryReaders } from './history';
 import { imageAt, type StoredImage } from './image-refs';
 import { LiveSession, type QueryFn, SessionError, turnCutOffResult } from './live-session';
@@ -352,6 +353,46 @@ export class SessionManager {
       probe.close();
     }
   }
+
+  /** One run with only tools that read and no transcript, so it never shows up as a session. */
+  readonly generateDeployScript: GenerateScript = async ({ projectPath, cwd, prompt, abort }) => {
+    const run = this.query({
+      prompt,
+      options: {
+        cwd: projectPath,
+        additionalDirectories: [cwd],
+        abortController: abort,
+        persistSession: false,
+        // `tools` leaves MCP servers in, and `dontAsk` refuses what would otherwise wait on a prompt nobody sees.
+        tools: ['Read', 'Glob', 'Grep'],
+        strictMcpConfig: true,
+        permissionMode: 'dontAsk',
+        outputFormat: {
+          type: 'json_schema',
+          schema: {
+            type: 'object',
+            properties: { script: { type: 'string', description: 'The whole bash script, with no Markdown fence.' } },
+            required: ['script'],
+            additionalProperties: false,
+          },
+        },
+        ...(this.claudeBin ? { pathToClaudeCodeExecutable: this.claudeBin } : {}),
+        env: claudeChildEnv(claudeOwner(this.machineId, 'probe'), { CLAUDE_AGENT_SDK_CLIENT_APP: this.clientApp }),
+        stderr: (data) => this.logLine(`claude deploy script: ${data.trimEnd()}`),
+      },
+    });
+    for await (const message of run) {
+      if (message.type !== 'result') continue;
+      // A `success` can still carry `is_error`, with the API's error as its text.
+      if (message.subtype !== 'success')
+        throw new Error(message.errors.join('\n') || 'Claude could not write a script.');
+      if (message.is_error) throw new Error(message.result || 'Claude could not write a script.');
+      const script = (message.structured_output as { script?: unknown } | undefined)?.script;
+      if (typeof script === 'string' && script.trim() !== '') return script;
+      break;
+    }
+    throw new Error('Claude ended without writing a script.');
+  };
 
   /** The log to stream to a viewer: the live session's, or one built from the stored transcript. */
   async open(dir: string, sessionId: string): Promise<SessionLog> {

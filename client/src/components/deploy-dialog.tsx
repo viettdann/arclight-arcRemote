@@ -1,20 +1,19 @@
-import type { DeployResponse, DeployRun, Project } from '@arcremote/shared/api';
+import { DEPLOY_PROMPT_MAX_CHARS, type DeployResponse, type DeployRun, type Project } from '@arcremote/shared/api';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from '@tanstack/react-router';
+import { ChevronRightIcon, RocketIcon } from 'lucide-react';
+import { type FormEvent, useEffect, useState } from 'react';
 import {
-  CheckIcon,
-  ChevronRightIcon,
-  LoaderCircleIcon,
-  PencilIcon,
-  RocketIcon,
-  SparklesIcon,
-  SquareIcon,
-  XIcon,
-} from 'lucide-react';
-import { type FormEvent, useState } from 'react';
-import { ApiError, errorMessage, getDeploy, qk, runDeploy, saveDeploy, stopDeploy } from '@/api';
+  ApiError,
+  discardDeployGeneration,
+  errorMessage,
+  generateDeploy,
+  getDeploy,
+  qk,
+  runDeploy,
+  saveDeploy,
+  stopDeploy,
+} from '@/api';
 import { HighlightedLines } from '@/components/chat/blocks';
-import { prefillNewSession } from '@/components/chat/composer';
 import { formatDuration } from '@/components/chat/tool-activity';
 import { Button } from '@/components/ui/button';
 import { CodeBlock, CodeBlockContent } from '@/components/ui/code-block';
@@ -27,13 +26,12 @@ import { cn } from '@/lib/utils';
 
 const RUNNING_POLL_MS = 2000;
 
-function scriptPrompt(deploy: DeployResponse): string {
-  return `${deploy.script === null ? 'Write' : 'Update'} the deploy script for this project: ${deploy.scriptPath}
+function defaultPrompt(cwd: string, blankScript: boolean): string {
+  return `${blankScript ? 'Write' : 'Update'} the deploy script for this project.
 
-- arcRemote runs it with \`bash\` from ${deploy.cwd}, with no terminal, no input and its output discarded.
+- arcRemote runs it with \`bash\` from ${cwd}, with no terminal, no input and its output discarded.
 - Read that folder and this project to see how it is deployed, and keep the script to the steps that takes.
-- Exit non-zero when a step fails: start with \`set -euo pipefail\`.
-- Change only that file, and do not run it.`;
+- Exit non-zero when a step fails: start with \`set -euo pipefail\`.`;
 }
 
 export function DeployDialog({
@@ -41,13 +39,11 @@ export function DeployDialog({
   project,
   open,
   onOpenChange,
-  onNavigate,
 }: {
   machineId: string;
   project: Project;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onNavigate: () => void;
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -55,26 +51,23 @@ export function DeployDialog({
         <DialogHeader className="min-w-0 pr-8">
           <DialogTitle className="wrap-anywhere">Deploy {project.name}</DialogTitle>
         </DialogHeader>
-        <DeployBody
-          machineId={machineId}
-          projectId={project.id}
-          onLeave={() => {
-            onOpenChange(false);
-            onNavigate();
-          }}
-        />
+        <DeployBody machineId={machineId} projectId={project.id} />
       </DialogContent>
     </Dialog>
   );
 }
 
-function DeployBody({ machineId, projectId, onLeave }: { machineId: string; projectId: string; onLeave: () => void }) {
+function DeployBody({ machineId, projectId }: { machineId: string; projectId: string }) {
   const [editing, setEditing] = useState(false);
   const deploy = useQuery({
     queryKey: qk.deploy(machineId, projectId),
     queryFn: () => getDeploy(machineId, projectId),
-    refetchInterval: (query) => (query.state.data?.lastRun?.state === 'running' ? RUNNING_POLL_MS : false),
+    refetchInterval: ({ state: { data } }) =>
+      data?.lastRun?.state === 'running' || data?.generation?.state === 'running' ? RUNNING_POLL_MS : false,
   });
+
+  // A script Claude wrote while this dialog was closed waits in the form, which then stays open when it is stopped.
+  if (deploy.data?.generation && !editing) setEditing(true);
 
   if (deploy.data === undefined) {
     if (deploy.isPending) {
@@ -105,8 +98,7 @@ function DeployBody({ machineId, projectId, onLeave }: { machineId: string; proj
       projectId={projectId}
       deploy={deploy.data}
       onSaved={() => setEditing(false)}
-      onCancel={editing ? () => setEditing(false) : undefined}
-      onLeave={onLeave}
+      onCancel={editing && deploy.data.script !== null ? () => setEditing(false) : undefined}
     />
   ) : (
     <DeployReady
@@ -135,21 +127,30 @@ function DeployForm({
   deploy,
   onSaved,
   onCancel,
-  onLeave,
 }: {
   machineId: string;
   projectId: string;
   deploy: DeployResponse;
   onSaved: () => void;
   onCancel?: () => void;
-  onLeave: () => void;
 }) {
-  const navigate = useNavigate();
   const store = useStoreDeploy(machineId, projectId);
-  const [initialScript] = useState(deploy.script ?? '');
-  const [cwd, setCwd] = useState(deploy.cwd);
-  const [script, setScript] = useState(initialScript);
+  const generation = deploy.generation ?? null;
+  const generating = generation?.state === 'running';
+  const generated = generation?.state === 'done' ? generation.script : null;
+  const [cwd, setCwd] = useState(generation?.cwd ?? deploy.cwd);
+  const [script, setScript] = useState(generated ?? deploy.script ?? '');
+  const [asking, setAsking] = useState(false);
+  // Null until the user edits it, so the default follows the folder and the script above it.
+  const [editedPrompt, setEditedPrompt] = useState<string | null>(null);
   const blankScript = script.trim() === '';
+  const prompt = editedPrompt ?? defaultPrompt(cwd.trim(), blankScript);
+
+  useEffect(() => {
+    if (generated === null) return;
+    setScript(generated);
+    setEditedPrompt(null);
+  }, [generated]);
 
   const save = useMutation({
     mutationFn: () => saveDeploy(machineId, projectId, { cwd, script }),
@@ -158,31 +159,40 @@ function DeployForm({
       onSaved();
     },
   });
-  const askClaude = useMutation({
-    // Only an edited script is sent, so opening this form never puts an old copy back over the file.
+  const generate = useMutation({
     mutationFn: () =>
-      saveDeploy(machineId, projectId, { cwd, script: blankScript || script === initialScript ? undefined : script }),
-    onSuccess: async (saved) => {
-      await store(saved);
-      prefillNewSession(projectId, scriptPrompt(saved));
-      onLeave();
-      navigate({ to: '/m/$machineId/p/$projectId/new', params: { machineId, projectId } });
+      generateDeploy(machineId, projectId, {
+        cwd,
+        script: blankScript ? undefined : script,
+        prompt,
+      }),
+    onSuccess: async (started) => {
+      await store(started);
+      setAsking(false);
     },
   });
+  const discard = useMutation({
+    mutationFn: () => discardDeployGeneration(machineId, projectId),
+    onSuccess: store,
+  });
 
-  const busy = save.isPending || askClaude.isPending;
-  const error = save.error ?? askClaude.error;
+  const busy = save.isPending || generate.isPending || discard.isPending || generating;
+  const error = save.error ?? generate.error ?? discard.error;
   const badFolder = error instanceof ApiError && error.code === 'not_a_directory';
+  // An arcremote older than the generate route answers with its plain 404.
+  const outdated = generate.error instanceof ApiError && generate.error.code === 'not_found';
   const clearErrors = () => {
     save.reset();
-    askClaude.reset();
+    generate.reset();
+    discard.reset();
   };
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (busy || blankScript || cwd.trim() === '') return;
+    if (busy || cwd.trim() === '' || (asking ? prompt.trim() === '' : blankScript)) return;
     clearErrors();
-    save.mutate();
+    if (asking) generate.mutate();
+    else save.mutate();
   };
 
   return (
@@ -197,6 +207,7 @@ function DeployForm({
           }}
           placeholder="/path/to/folder"
           className={cn('h-10 font-mono md:h-8', badFolder && 'border-destructive')}
+          disabled={busy}
           autoComplete="off"
           autoCapitalize="none"
           autoCorrect="off"
@@ -214,6 +225,7 @@ function DeployForm({
           }}
           placeholder="docker compose pull && docker compose up -d"
           className="max-h-[40dvh] min-h-32 font-mono"
+          disabled={busy}
           autoCapitalize="none"
           autoCorrect="off"
           spellCheck={false}
@@ -222,30 +234,93 @@ function DeployForm({
           Saved on the machine as <code className="font-mono">{deploy.scriptPath}</code>
         </span>
       </label>
-      {error && !badFolder ? <p className="break-words text-destructive text-sm">{errorMessage(error)}</p> : null}
-      <DialogFooter>
-        <Button
-          type="button"
-          variant="outline"
-          className="h-10 sm:mr-auto md:h-8"
-          disabled={busy || cwd.trim() === ''}
-          onClick={() => {
-            clearErrors();
-            askClaude.mutate();
-          }}
-        >
-          {askClaude.isPending ? <LoaderCircleIcon className="animate-spin" /> : <SparklesIcon />}
-          {deploy.script === null ? 'Write with Claude' : 'Edit with Claude'}
-        </Button>
-        {onCancel ? (
-          <Button type="button" variant="outline" className="h-10 md:h-8" disabled={busy} onClick={onCancel}>
-            Cancel
+      {asking ? (
+        <label className="flex min-w-0 flex-col gap-1.5">
+          <span className="font-medium text-sm">Prompt</span>
+          <Textarea
+            value={prompt}
+            onChange={(event) => {
+              clearErrors();
+              setEditedPrompt(event.target.value);
+            }}
+            className="max-h-[30dvh]"
+            maxLength={DEPLOY_PROMPT_MAX_CHARS}
+            disabled={busy}
+          />
+        </label>
+      ) : null}
+      {generating ? (
+        <p className="text-muted-foreground text-sm">Claude is reading the project and writing the script…</p>
+      ) : generated !== null ? (
+        <p className="text-sm">Claude wrote this script. It is not saved yet: review it, then save.</p>
+      ) : generation?.state === 'failed' && !error ? (
+        <p className="break-words text-destructive text-sm">{generation.message}</p>
+      ) : null}
+      {error && !badFolder ? (
+        <p className="break-words text-destructive text-sm">
+          {outdated ? 'Update arcremote on this machine to generate a script here.' : errorMessage(error)}
+        </p>
+      ) : null}
+      {asking ? (
+        <DialogFooter>
+          <Button
+            type="button"
+            variant="outline"
+            className="h-10 md:h-8"
+            disabled={busy}
+            onClick={() => {
+              clearErrors();
+              setAsking(false);
+            }}
+          >
+            Back
           </Button>
-        ) : null}
-        <Button type="submit" className="h-10 md:h-8" disabled={busy || blankScript || cwd.trim() === ''}>
-          {save.isPending ? 'Saving…' : 'Save'}
-        </Button>
-      </DialogFooter>
+          <Button type="submit" className="h-10 md:h-8" disabled={busy || cwd.trim() === '' || prompt.trim() === ''}>
+            {generate.isPending ? 'Starting…' : 'Generate'}
+          </Button>
+        </DialogFooter>
+      ) : (
+        <DialogFooter>
+          {generating ? (
+            <Button
+              type="button"
+              variant="outline"
+              className="h-10 sm:mr-auto md:h-8"
+              disabled={discard.isPending}
+              onClick={() => discard.mutate()}
+            >
+              Stop
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              variant="outline"
+              className="h-10 sm:mr-auto md:h-8"
+              disabled={busy}
+              onClick={() => {
+                clearErrors();
+                setAsking(true);
+              }}
+            >
+              {blankScript ? 'Generate' : 'Regenerate'}
+            </Button>
+          )}
+          {onCancel ? (
+            <Button
+              type="button"
+              variant="outline"
+              className="h-10 md:h-8"
+              disabled={busy}
+              onClick={() => (generation === null ? onCancel() : discard.mutate(undefined, { onSuccess: onCancel }))}
+            >
+              Cancel
+            </Button>
+          ) : null}
+          <Button type="submit" className="h-10 md:h-8" disabled={busy || blankScript || cwd.trim() === ''}>
+            {save.isPending ? 'Saving…' : 'Save'}
+          </Button>
+        </DialogFooter>
+      )}
     </form>
   );
 }
@@ -300,7 +375,6 @@ function DeployReady({
       <DialogFooter className="sm:items-center">
         <LastRun run={deploy.lastRun} />
         <Button variant="outline" className="h-10 md:h-8" disabled={running || run.isPending} onClick={onEdit}>
-          <PencilIcon />
           Edit
         </Button>
         {running ? (
@@ -310,7 +384,6 @@ function DeployReady({
             disabled={stop.isPending || stop.isSuccess}
             onClick={() => stop.mutate()}
           >
-            <SquareIcon />
             {stop.isPending || stop.isSuccess ? 'Stopping…' : 'Stop'}
           </Button>
         ) : (
@@ -334,25 +407,14 @@ function DeployReady({
 function LastRun({ run }: { run: DeployRun | null }) {
   const failed = run?.state === 'failed';
   return (
-    <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
-      {run?.state === 'running' ? (
-        <LoaderCircleIcon className="size-4 shrink-0 animate-spin text-muted-foreground" />
-      ) : run?.state === 'succeeded' ? (
-        <CheckIcon className="size-4 shrink-0" />
-      ) : failed ? (
-        <XIcon className="size-4 shrink-0 text-destructive" />
-      ) : null}
-      <div className="flex min-w-0 flex-col">
-        <span className={cn(failed && 'text-destructive', run === null && 'text-muted-foreground')}>
-          {runLabel(run)}
+    <div className="flex min-w-0 flex-1 flex-col text-sm">
+      <span className={cn(failed && 'text-destructive', run === null && 'text-muted-foreground')}>{runLabel(run)}</span>
+      {run ? (
+        <span className="text-muted-foreground text-xs">
+          {new Date(run.startedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
+          {run.finishedAt === null ? '' : ` · ${formatDuration(run.finishedAt - run.startedAt)}`}
         </span>
-        {run ? (
-          <span className="text-muted-foreground text-xs">
-            {new Date(run.startedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
-            {run.finishedAt === null ? '' : ` · ${formatDuration(run.finishedAt - run.startedAt)}`}
-          </span>
-        ) : null}
-      </div>
+      ) : null}
     </div>
   );
 }

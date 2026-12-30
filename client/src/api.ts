@@ -9,6 +9,7 @@ import {
   type DeployResponse,
   type DirSearchResponse,
   type DirsResponse,
+  type GenerateDeployRequest,
   type GitBranch,
   type GitCommitDetailResponse,
   type GitCommitResponse,
@@ -333,6 +334,10 @@ export const runDeploy = (m: string, pid: string) =>
   api<DeployResponse>(machinePath(m, M.deployRun(pid)), { method: 'POST' });
 export const stopDeploy = (m: string, pid: string) =>
   api<DeployResponse>(machinePath(m, M.deployStop(pid)), { method: 'POST' });
+export const generateDeploy = (m: string, pid: string, body: GenerateDeployRequest) =>
+  api<DeployResponse>(machinePath(m, M.deployGenerate(pid)), { method: 'POST', body });
+export const discardDeployGeneration = (m: string, pid: string) =>
+  api<DeployResponse>(machinePath(m, M.deployGenerate(pid)), { method: 'DELETE' });
 
 export const listProjectDir = (m: string, pid: string, path: string) =>
   api<ProjectFilesResponse>(withQuery(machinePath(m, M.files(pid)), { path }));

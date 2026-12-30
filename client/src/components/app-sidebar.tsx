@@ -314,13 +314,7 @@ function ProjectRow({
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-        <DeployDialog
-          machineId={machineId}
-          project={project}
-          open={deploying}
-          onOpenChange={setDeploying}
-          onNavigate={onNavigate}
-        />
+        <DeployDialog machineId={machineId} project={project} open={deploying} onOpenChange={setDeploying} />
       </div>
       <CollapsibleContent>
         {open ? (

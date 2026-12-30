@@ -202,21 +202,6 @@ function writeDraft(
     );
 }
 
-const PREFILL_EVENT = 'arcremote:composer-prefill';
-
-function appendDraftText(current: string, added: string): string {
-  return current.trim() === '' ? added : `${current.trimEnd()}\n\n${added}`;
-}
-
-/** Puts `text` in a folder's new-session composer, after anything already typed there; the user still sends it. */
-export function prefillNewSession(projectId: string, text: string): void {
-  const key = draftStorageKey(`new:${projectId}`);
-  const draft = storedDraft(key);
-  writeStoredDraft(key, { ...draft, text: appendDraftText(draft.text ?? '', text) });
-  // A composer already on screen read its draft when it mounted and would write its own text over this one.
-  window.dispatchEvent(new CustomEvent(PREFILL_EVENT, { detail: { key, text } }));
-}
-
 interface CarriedDraft {
   text: string;
   images: File[];
@@ -489,15 +474,6 @@ function ComposerForm({ machineId, projectId, sessionId, state, onCreated, onFor
       flush();
       revoke(latest.current.images);
     };
-  }, [storageKey]);
-
-  useEffect(() => {
-    const onPrefill = (event: Event) => {
-      const { key, text: added } = (event as CustomEvent<{ key: string; text: string }>).detail;
-      if (key === storageKey) setText((current) => appendDraftText(current, added));
-    };
-    window.addEventListener(PREFILL_EVENT, onPrefill);
-    return () => window.removeEventListener(PREFILL_EVENT, onPrefill);
   }, [storageKey]);
 
   // No stream event follows a change on a session that is not live, so the answer of the call is shown until one does.

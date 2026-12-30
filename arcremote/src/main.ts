@@ -142,7 +142,7 @@ async function start(): Promise<void> {
   const app = createApp({
     db,
     manager,
-    deploys: new DeployRunner(db, config.dataDir),
+    deploys: new DeployRunner(db, config.dataDir, (request) => manager.generateDeployScript(request)),
     claudeCodeVersion: sdkClaudeCodeVersion ?? null,
     selfUpdate: config.supervised && arcremoteIsRelease ? 'available' : 'not_supervised',
     update,

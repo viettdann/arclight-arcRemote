@@ -2,6 +2,7 @@ import { stat } from 'node:fs/promises';
 import {
   type CommandsResponse,
   CreateProjectEntryRequest,
+  GenerateDeployRequest,
   GIT_LOG_DEFAULT_LIMIT,
   GIT_LOG_MAX_LIMIT,
   GitCheckoutRequest,
@@ -186,6 +187,14 @@ export function projectRoutes(deps: AppDeps): Hono {
   app.post('/projects/:pid/deploy/run', (c) => deploy(c, (p) => deps.deploys.run(p.path)));
 
   app.post('/projects/:pid/deploy/stop', (c) => deploy(c, (p) => deps.deploys.stop(p.path)));
+
+  app.post('/projects/:pid/deploy/generate', async (c) => {
+    const body = GenerateDeployRequest.safeParse(await c.req.json().catch(() => undefined));
+    if (!body.success) return fail(c, 400, 'invalid_request', 'A folder to run in and a prompt are required.');
+    return deploy(c, (p) => deps.deploys.generate(p.path, body.data));
+  });
+
+  app.delete('/projects/:pid/deploy/generate', (c) => deploy(c, (p) => deps.deploys.discardGeneration(p.path)));
 
   // Every git route resolves the project first, then maps the two git failures onto their documented codes.
   const git = async <T>(c: Context, run: (project: Project) => Promise<T>): Promise<Response> => {

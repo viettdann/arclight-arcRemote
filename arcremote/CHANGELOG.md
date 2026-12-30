@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.9.1
+
+### Added
+
+- `POST /projects/:pid/deploy/generate` has Claude write the deploy script, or update the one sent with it, from the `prompt` in the request, in the background and without creating a session. Claude can only read files. `GET /projects/:pid/deploy` reports it as `generation`, with the script or the error when it ends. The script file changes only when the result is saved with `PUT`.
+- `DELETE /projects/:pid/deploy/generate` stops Claude and discards what it wrote. Saving a script or removing the project does the same.
+
 ## 1.9.0
 
 ### Added
