@@ -3,16 +3,19 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import {
   ChevronsUpDownIcon,
+  EllipsisVerticalIcon,
   FolderIcon,
   GitBranchIcon,
   FolderOpenIcon,
   MonitorIcon,
   PlusIcon,
+  RocketIcon,
   SettingsIcon,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { errorMessage, listMachines, listProjects, listSessions, qk } from '@/api';
 import { ClaudeUsage } from '@/components/claude-usage';
+import { DeployDialog } from '@/components/deploy-dialog';
 import { FolderPicker } from '@/components/folder-picker';
 import { useOpenGitPanel } from '@/components/git-panel';
 import { OnlineDot } from '@/components/online-dot';
@@ -55,6 +58,13 @@ const ROW_ACTIONS_ROOM_CLASS =
 
 const ROW_ACTIONS_CLASS =
   'absolute top-1/2 right-0.5 -translate-y-1/2 text-muted-foreground group-hover/menu-sub-item:opacity-100 group-focus-within/menu-sub-item:opacity-100 data-popup-open:opacity-100 [@media(hover:hover)]:opacity-0';
+
+// Its own group, not the menu item's: that one also covers the folder's sessions.
+const FOLDER_ACTIONS_ROOM_CLASS =
+  'pr-11 md:pr-9 [@media(hover:hover)]:pr-2 group-hover/folder-row:pr-11 group-has-data-popup-open/folder-row:pr-11 md:group-hover/folder-row:pr-9 md:group-has-data-popup-open/folder-row:pr-9';
+
+const FOLDER_ACTIONS_CLASS =
+  'absolute top-1/2 right-0.5 size-10 -translate-y-1/2 text-muted-foreground group-hover/folder-row:opacity-100 data-popup-open:opacity-100 md:size-8 [@media(hover:hover)]:opacity-0';
 
 export function AppSidebar({ machineId }: { machineId: string }) {
   const { setOpenMobile } = useSidebar();
@@ -255,6 +265,7 @@ function ProjectRow({
   const active = params.projectId === project.id;
   const [open, setOpen] = useState(active);
   const [showArchived, setShowArchived] = useState(false);
+  const [deploying, setDeploying] = useState(false);
   const openGitPanel = useOpenGitPanel();
 
   // Arriving in a project by any route (a link, the folder picker, a fork) reveals its sessions.
@@ -265,9 +276,9 @@ function ProjectRow({
   return (
     <Collapsible open={open} onOpenChange={setOpen} render={<SidebarMenuItem />}>
       {/* Above the rename editor (z-20) of a row scrolling under it. */}
-      <div className="sticky top-0 z-30 bg-sidebar">
+      <div className="group/folder-row sticky top-0 z-30 bg-sidebar">
         <CollapsibleTrigger
-          render={<SidebarMenuButton className="h-10 pr-11 md:h-8 md:pr-9" title={project.path} />}
+          render={<SidebarMenuButton className={cn('h-10 md:h-8', FOLDER_ACTIONS_ROOM_CLASS)} title={project.path} />}
           aria-label={`${project.name}, ${open ? 'collapse' : 'expand'}`}
         >
           {open ? (
@@ -280,19 +291,36 @@ function ProjectRow({
           )}
           <span className="min-w-0 flex-1 truncate font-medium">{project.name}</span>
         </CollapsibleTrigger>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="absolute top-1/2 right-0.5 size-10 -translate-y-1/2 text-muted-foreground md:size-8"
-          aria-label={`Open the git panel for ${project.name}`}
-          title="Git"
-          onClick={() => {
-            onNavigate();
-            openGitPanel(project.id);
-          }}
-        >
-          <GitBranchIcon />
-        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={<Button variant="ghost" size="icon" className={FOLDER_ACTIONS_CLASS} title="Folder actions" />}
+          >
+            <EllipsisVerticalIcon />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-40">
+            <DropdownMenuItem
+              className="min-h-10 md:min-h-8"
+              onClick={() => {
+                onNavigate();
+                openGitPanel(project.id);
+              }}
+            >
+              <GitBranchIcon />
+              Git
+            </DropdownMenuItem>
+            <DropdownMenuItem className="min-h-10 md:min-h-8" onClick={() => setDeploying(true)}>
+              <RocketIcon />
+              Deploy
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <DeployDialog
+          machineId={machineId}
+          project={project}
+          open={deploying}
+          onOpenChange={setDeploying}
+          onNavigate={onNavigate}
+        />
       </div>
       <CollapsibleContent>
         {open ? (

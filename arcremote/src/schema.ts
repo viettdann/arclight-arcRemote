@@ -54,3 +54,11 @@ export const taskEvents = sqliteTable(
   },
   (table) => [index('task_events_session_id_idx').on(table.sessionId)],
 );
+
+export const deploys = sqliteTable('deploys', {
+  projectPath: text('project_path').primaryKey(),
+  cwd: text('cwd').notNull(),
+  startedAt: integer('started_at'),
+  finishedAt: integer('finished_at'),
+  exitCode: integer('exit_code'),
+});

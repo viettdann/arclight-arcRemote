@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.9.0
+
+### Added
+
+- Each project can hold one deploy script, kept in `data/deploy/` and never in the project. `GET /projects/:pid/deploy` returns the script, the folder it runs in and the result of the last run; `PUT` saves the script and the folder, and answers `not_a_directory` when that folder does not exist.
+- `POST /projects/:pid/deploy/run` runs the script with `bash` in its folder, and `POST /projects/:pid/deploy/stop` stops it with everything it started. Only the exit code is kept, not the output. The script does not see arcremote's own `ARCREMOTE_*` settings.
+- `DELETE /projects/:pid` also deletes the project's deploy script, its folder setting and its last result, and answers `deploy_running` while the script runs.
+
 ## 1.8.8
 
 ### Fixed

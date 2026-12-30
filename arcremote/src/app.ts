@@ -1,6 +1,7 @@
 import type { MachineStatus, UpdateResponse } from '@arcremote/shared/api';
 import { Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
+import type { DeployRunner } from './deploy';
 import { machineRoutes } from './routes/machine';
 import { projectRoutes } from './routes/projects';
 import { sessionRoutes } from './routes/sessions';
@@ -10,6 +11,7 @@ import type { ArcremoteDb } from './db';
 export interface AppDeps {
   db: ArcremoteDb;
   manager: SessionManager;
+  deploys: DeployRunner;
   /** The Claude Code version the SDK ships; null when it cannot be read. */
   claudeCodeVersion: string | null;
   selfUpdate: MachineStatus['selfUpdate'];

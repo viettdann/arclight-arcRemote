@@ -6,6 +6,7 @@ import {
   type CommandsResponse,
   type ContextUsageResponse,
   type CreateKeyResponse,
+  type DeployResponse,
   type DirSearchResponse,
   type DirsResponse,
   type GitBranch,
@@ -35,6 +36,7 @@ import {
   type ProjectFileTextResponse,
   type QuestionAnswers,
   ROUTES,
+  type SaveDeployRequest,
   type SendMessageResponse,
   type SessionIdResponse,
   type SessionSummary,
@@ -155,6 +157,7 @@ export const qk = {
     ['machine', machineId, 'project', projectId, 'git', 'branches'] as const,
   gitCommitDetail: (machineId: string, projectId: string, hash: string) =>
     ['machine', machineId, 'project', projectId, 'git', 'commit', hash] as const,
+  deploy: (machineId: string, projectId: string) => ['machine', machineId, 'project', projectId, 'deploy'] as const,
   files: (machineId: string, projectId: string) => ['machine', machineId, 'project', projectId, 'files'] as const,
   fileDir: (machineId: string, projectId: string, path: string) =>
     ['machine', machineId, 'project', projectId, 'files', 'dir', path] as const,
@@ -322,6 +325,14 @@ export const gitPush = (m: string, pid: string, mode: GitPushMode) =>
   api<GitRemoteResponse>(machinePath(m, M.gitPush(pid)), { method: 'POST', body: { mode } });
 export const gitInit = (m: string, pid: string, body: GitInitRequest) =>
   api<GitInitResponse>(machinePath(m, M.gitInit(pid)), { method: 'POST', body });
+
+export const getDeploy = (m: string, pid: string) => api<DeployResponse>(machinePath(m, M.deploy(pid)));
+export const saveDeploy = (m: string, pid: string, body: SaveDeployRequest) =>
+  api<DeployResponse>(machinePath(m, M.deploy(pid)), { method: 'PUT', body });
+export const runDeploy = (m: string, pid: string) =>
+  api<DeployResponse>(machinePath(m, M.deployRun(pid)), { method: 'POST' });
+export const stopDeploy = (m: string, pid: string) =>
+  api<DeployResponse>(machinePath(m, M.deployStop(pid)), { method: 'POST' });
 
 export const listProjectDir = (m: string, pid: string, path: string) =>
   api<ProjectFilesResponse>(withQuery(machinePath(m, M.files(pid)), { path }));

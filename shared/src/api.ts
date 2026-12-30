@@ -42,6 +42,9 @@ export const ROUTES = {
     gitPull: (pid: string) => `/projects/${seg(pid)}/git/pull`,
     gitPush: (pid: string) => `/projects/${seg(pid)}/git/push`,
     gitInit: (pid: string) => `/projects/${seg(pid)}/git/init`,
+    deploy: (pid: string) => `/projects/${seg(pid)}/deploy`,
+    deployRun: (pid: string) => `/projects/${seg(pid)}/deploy/run`,
+    deployStop: (pid: string) => `/projects/${seg(pid)}/deploy/stop`,
     files: (pid: string) => `/projects/${seg(pid)}/files`,
     fileText: (pid: string) => `/projects/${seg(pid)}/files/text`,
     fileRaw: (pid: string) => `/projects/${seg(pid)}/files/raw`,
@@ -554,3 +557,35 @@ export const ProjectFileTextResponse = z.object({
   size: z.number(),
 });
 export type ProjectFileTextResponse = z.infer<typeof ProjectFileTextResponse>;
+
+export const DEPLOY_SCRIPT_MAX_CHARS = 100_000;
+/** Without `script` only the folder is saved, leaving the script for Claude to write. */
+export const SaveDeployRequest = z.object({
+  cwd: z.string().trim().min(1),
+  script: z
+    .string()
+    .max(DEPLOY_SCRIPT_MAX_CHARS)
+    .refine((script) => script.trim() !== '')
+    .optional(),
+});
+export type SaveDeployRequest = z.infer<typeof SaveDeployRequest>;
+
+export const DeployRun = z.object({
+  /** `interrupted`: arcremote itself stopped before the script ended, so its result is unknown. */
+  state: z.enum(['running', 'succeeded', 'failed', 'stopped', 'interrupted']),
+  startedAt: z.number(),
+  finishedAt: z.number().nullable(),
+  /** Set only when `state` is `succeeded` or `failed`. */
+  exitCode: z.number().nullable(),
+});
+export type DeployRun = z.infer<typeof DeployRun>;
+
+export const DeployResponse = z.object({
+  /** Absolute; the machine picks it, and the file exists only when `script` is set. */
+  scriptPath: z.string(),
+  script: z.string().nullable(),
+  /** Where the script runs; the project folder until another one is saved. */
+  cwd: z.string(),
+  lastRun: DeployRun.nullable(),
+});
+export type DeployResponse = z.infer<typeof DeployResponse>;

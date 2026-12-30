@@ -13,12 +13,13 @@ import V3 from '../migrations/0002_create_task_events.sql' with { type: 'text' }
 import V4 from '../migrations/0003_add_web_sessions_turn_open.sql' with { type: 'text' };
 import V5 from '../migrations/0004_add_web_sessions_effort.sql' with { type: 'text' };
 import V6 from '../migrations/0005_add_web_sessions_last_turn_at.sql' with { type: 'text' };
+import V7 from '../migrations/0006_create_deploys.sql' with { type: 'text' };
 import { sdkClaudeCodeVersion } from './claude-bin';
 import * as schema from './schema';
-import { claudeUsageSamples, meta, projects, taskEvents, thinkingSummaries, webSessions } from './schema';
+import { claudeUsageSamples, deploys, meta, projects, taskEvents, thinkingSummaries, webSessions } from './schema';
 
 /** Ordered output of `drizzle-kit generate`; `PRAGMA user_version` counts how many have run. Append only. */
-export const MIGRATIONS: readonly string[] = [V1, V2, V3, V4, V5, V6];
+export const MIGRATIONS: readonly string[] = [V1, V2, V3, V4, V5, V6, V7];
 
 export type ArcremoteDb = BunSQLiteDatabase<typeof schema> & { $client: Database };
 
@@ -158,6 +159,32 @@ export function openProject(db: ArcremoteDb, path: string, now = Date.now()): Pr
 
 export function deleteProject(db: ArcremoteDb, id: string): boolean {
   return db.delete(projects).where(eq(projects.id, id)).returning({ id: projects.id }).all().length > 0;
+}
+
+export type DeployRow = typeof deploys.$inferSelect;
+
+export function getDeploy(db: ArcremoteDb, projectPath: string): DeployRow | null {
+  return db.select().from(deploys).where(eq(deploys.projectPath, projectPath)).get() ?? null;
+}
+
+export function putDeployCwd(db: ArcremoteDb, projectPath: string, cwd: string): void {
+  db.insert(deploys)
+    .values({ projectPath, cwd })
+    .onConflictDoUpdate({ target: deploys.projectPath, set: { cwd } })
+    .run();
+}
+
+export function deleteDeploy(db: ArcremoteDb, projectPath: string): void {
+  db.delete(deploys).where(eq(deploys.projectPath, projectPath)).run();
+}
+
+/** Replaces the last run; one with no `finishedAt` is still running, or was cut off with arcremote. */
+export function putDeployRun(
+  db: ArcremoteDb,
+  projectPath: string,
+  run: Pick<DeployRow, 'startedAt' | 'finishedAt' | 'exitCode'>,
+): void {
+  db.update(deploys).set(run).where(eq(deploys.projectPath, projectPath)).run();
 }
 
 export interface WebSession {

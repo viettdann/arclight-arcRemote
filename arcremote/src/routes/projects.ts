@@ -14,11 +14,13 @@ import {
   MoveProjectEntryRequest,
   OpenProjectRequest,
   type Project,
+  SaveDeployRequest,
 } from '@arcremote/shared/api';
 import { rankFileMatches } from '@arcremote/shared/file-rank';
 import { type Context, Hono } from 'hono';
 import type { AppDeps } from '../app';
 import { deleteProject, getProject, listProjects, openProject } from '../db';
+import { DeployError } from '../deploy';
 import {
   GitError,
   gitBranches,
@@ -77,10 +79,13 @@ export function projectRoutes(deps: AppDeps): Hono {
     return c.json(openProject(db, path));
   });
 
-  app.delete('/projects/:pid', (c) => {
-    if (!deleteProject(db, c.req.param('pid'))) return projectNotFound(c);
-    return c.json({ ok: true });
-  });
+  app.delete('/projects/:pid', (c) =>
+    deploy(c, async (p) => {
+      await deps.deploys.remove(p.path);
+      deleteProject(db, p.id);
+      return { ok: true };
+    }),
+  );
 
   app.get('/projects/:pid/mentions', async (c) => {
     const project = getProject(db, c.req.param('pid'));
@@ -158,6 +163,29 @@ export function projectRoutes(deps: AppDeps): Hono {
     const upload = { body: c.req.raw.body, size: Number(size), overwrite };
     return files(c, (p, path) => ok(saveProjectUpload(p.path, path, upload)));
   });
+
+  const deploy = async (c: Context, run: (project: Project) => Promise<unknown>): Promise<Response> => {
+    const project = getProject(db, c.req.param('pid') ?? '');
+    if (!project) return projectNotFound(c);
+    try {
+      return c.json(await run(project));
+    } catch (error) {
+      if (!(error instanceof DeployError)) throw error;
+      return c.json({ code: error.code, message: error.message }, error.status);
+    }
+  };
+
+  app.get('/projects/:pid/deploy', (c) => deploy(c, (p) => deps.deploys.get(p.path)));
+
+  app.put('/projects/:pid/deploy', async (c) => {
+    const body = SaveDeployRequest.safeParse(await c.req.json().catch(() => undefined));
+    if (!body.success) return fail(c, 400, 'invalid_request', 'A folder to run in and a script are required.');
+    return deploy(c, (p) => deps.deploys.save(p.path, body.data));
+  });
+
+  app.post('/projects/:pid/deploy/run', (c) => deploy(c, (p) => deps.deploys.run(p.path)));
+
+  app.post('/projects/:pid/deploy/stop', (c) => deploy(c, (p) => deps.deploys.stop(p.path)));
 
   // Every git route resolves the project first, then maps the two git failures onto their documented codes.
   const git = async <T>(c: Context, run: (project: Project) => Promise<T>): Promise<Response> => {

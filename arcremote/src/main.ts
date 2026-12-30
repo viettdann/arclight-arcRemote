@@ -5,6 +5,7 @@ import { createApp } from './app';
 import { type ClaudeManifest, ensureClaudeBin, sdkClaudeCodeVersion } from './claude-bin';
 import { ARCREMOTE_DB_FILE, arcremoteDataDir, loadConfig } from './config';
 import { checkArcremoteDbUpgrade, getOrCreateMachineId, openDb } from './db';
+import { DeployRunner } from './deploy';
 import { EMBEDDED_CLAUDE_MANIFEST, EMBEDDED_INSTALL_SCRIPT, embeddedText, syncInstallScript } from './embedded';
 import { CLAUDE_OWNER_ENV } from './child-env';
 import { findPidsByEnv, isAlive, readStarttime, stopPids } from './proc';
@@ -141,6 +142,7 @@ async function start(): Promise<void> {
   const app = createApp({
     db,
     manager,
+    deploys: new DeployRunner(db, config.dataDir),
     claudeCodeVersion: sdkClaudeCodeVersion ?? null,
     selfUpdate: config.supervised && arcremoteIsRelease ? 'available' : 'not_supervised',
     update,

@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { FolderOpenIcon, RefreshCwIcon, XIcon } from 'lucide-react';
 import { useState } from 'react';
-import { errorMessage, listProjects, qk, removeProject } from '@/api';
+import { errorMessage, getDeploy, listProjects, qk, removeProject } from '@/api';
 import { FolderPicker } from '@/components/folder-picker';
 import { PageHeader } from '@/components/page-header';
 import {
@@ -33,6 +33,14 @@ function ProjectsPage() {
   const [removing, setRemoving] = useState<Project | null>(null);
 
   const projects = useQuery({ queryKey: qk.projects(machineId), queryFn: () => listProjects(machineId) });
+
+  const removingId = removing?.id ?? '';
+  // Only for the warning below; an arcremote without deploys fails this and has no script to lose.
+  const deploy = useQuery({
+    queryKey: qk.deploy(machineId, removingId),
+    queryFn: () => getDeploy(machineId, removingId),
+    enabled: removing !== null,
+  });
 
   const remove = useMutation({
     mutationFn: (project: Project) => removeProject(machineId, project.id),
@@ -143,6 +151,7 @@ function ProjectsPage() {
             <AlertDialogDescription className="min-w-0 wrap-anywhere">
               {removing?.path ?? 'This folder'} is removed from arcRemote's folder list on this machine. Its files and
               Claude Code sessions stay on disk; opening the folder again brings them back.
+              {deploy.data && deploy.data.script !== null ? ' Its deploy script is deleted for good.' : null}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -152,7 +161,7 @@ function ProjectsPage() {
             <AlertDialogAction
               variant="destructive"
               className="h-10 md:h-8"
-              disabled={remove.isPending}
+              disabled={remove.isPending || deploy.isLoading}
               onClick={() => removing && remove.mutate(removing)}
             >
               {remove.isPending ? 'Removing…' : 'Remove folder'}
