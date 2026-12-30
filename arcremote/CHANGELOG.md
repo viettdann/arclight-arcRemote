@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.9.2
+
+### Fixed
+
+- A `HEAD` request to a streaming route (`GET /events`, a session's event stream, file downloads) no longer leaves the stream running on the machine; hono is upgraded to 5.0.5.
+
 ## 1.9.1
 
 ### Added

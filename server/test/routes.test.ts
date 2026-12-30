@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { MACHINES_CHANGED, ROUTES } from '@arcremote/shared/api';
 import type { Hono } from 'hono';
 import { openDb } from '../src/db';
 import { createApp } from '../src/main';
@@ -15,6 +16,7 @@ const notFound = { code: 'not_found', message: 'Not found' };
 
 let clientDist: string;
 let app: Hono;
+let registry: TunnelRegistry;
 
 beforeAll(async () => {
   clientDist = await mkdtemp(join(tmpdir(), 'arcremote-routes-'));
@@ -22,7 +24,7 @@ beforeAll(async () => {
   await mkdir(join(clientDist, 'assets'));
   await writeFile(join(clientDist, 'assets', 'app.js'), 'console.log(1);');
   const db = openDb(':memory:');
-  const registry = new TunnelRegistry(authorizeTunnel(db));
+  registry = new TunnelRegistry(authorizeTunnel(db));
   app = createApp({ db, registry, catalog: new ReleaseCatalog(undefined), publicUrl: 'http://localhost', clientDist });
 });
 
@@ -50,6 +52,19 @@ describe('SPA fallback', () => {
     const res = await request('/');
     expect(res.status).toBe(200);
     expect(await res.text()).toContain(MARKER);
+  });
+});
+
+describe('HEAD on the machine change feed', () => {
+  test('leaves no listener behind (GHSA-mw99-gmf7-9h45)', async () => {
+    const baseline = registry.changes.listenerCount(MACHINES_CHANGED);
+    for (let i = 0; i < 3; i++) {
+      const res = await request(ROUTES.events, { method: 'HEAD' });
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toStartWith('text/event-stream');
+      await Bun.sleep(0);
+      expect(registry.changes.listenerCount(MACHINES_CHANGED)).toBe(baseline);
+    }
   });
 });
 
