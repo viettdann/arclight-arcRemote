@@ -14,7 +14,7 @@
 ## Testing
 
 - When running tests, run only the related test files with `bun test <path>`.
-- Bare `bun test` runs all files in one process on Bun 1.4.5.
+- Bare `bun test` runs all files in one process on Bun 1.5.0.
 - A change that can't alter behavior (docs, comments, Markdown) runs no build or tests.
 - Write a test only where you can name the regression it catches: a fixed bug, an edge case, a contract, an auth deny path. No tests of copied constants, markup, style, or that a call happened.
 

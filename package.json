@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "packageManager": "bun@1.4.5",
+  "packageManager": "bun@1.5.0",
   "workspaces": [
     "shared",
     "arcremote",
@@ -20,7 +20,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.8",
-    "@types/bun": "1.4.5",
+    "@types/bun": "1.5.0",
     "drizzle-kit": "0.31.11",
     "mprocs": "0.9.6",
     "typescript": "7.0.2"

@@ -15,7 +15,7 @@ Each target machine runs `arcremote`, which connects to the server over a WebSoc
 
 ## Requirements
 
-- [Bun](https://bun.sh) 1.4.5
+- [Bun](https://bun.sh) 1.5.0
 - Target machines: Linux x64/arm64 or macOS arm64 with a signed-in Claude Code
 - A reverse proxy that authenticates browsers: the server has no login of its own
 

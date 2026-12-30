@@ -2,6 +2,10 @@
 
 ## 1.9.2
 
+### Changed
+
+- Built with Bun 1.5.0.
+
 ### Fixed
 
 - A `HEAD` request to a streaming route (`GET /events`, a session's event stream, file downloads) no longer leaves the stream running on the machine; hono is upgraded to 5.0.5.
