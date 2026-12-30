@@ -20,6 +20,7 @@ import { GitPatch } from '@/components/git-patch';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { WrapLinesButton } from '@/components/wrap-lines-button';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { cn } from '@/lib/utils';
 
@@ -433,7 +434,10 @@ function DiffArea({
   if (sections === null) {
     return (
       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1 overflow-auto p-2">
-        <p className="text-muted-foreground text-xs">The diff can't be split by file; it shows the whole commit.</p>
+        <div className="flex items-center justify-between gap-2 text-muted-foreground text-xs">
+          <p>The diff can't be split by file; it shows the whole commit.</p>
+          <WrapLinesButton />
+        </div>
         <GitPatch diff={detail} className="max-h-none" />
       </div>
     );
@@ -449,12 +453,13 @@ function DiffArea({
   const patch = sections[index];
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b bg-muted/40 px-4">
+      <div className="flex h-10 shrink-0 items-center gap-2 border-b bg-muted/40 pr-1 pl-4">
         <StatusLetter status={file.status} />
         <span className="min-w-0 flex-1 truncate font-mono text-xs" title={filePathText(file)}>
           {filePathText(file)}
         </span>
         <DiffStats added={file.additions} removed={file.deletions} />
+        {file.binary || patch === undefined ? null : <WrapLinesButton />}
       </div>
       {file.binary ? (
         <StateMessage>

@@ -145,11 +145,7 @@ function AddItems({
         <UploadIcon />
         Upload files
       </DropdownMenuItem>
-      <DropdownMenuItem
-        className={ITEM_CLASS}
-        title="Without the .git and node_modules inside it"
-        onClick={() => onPickUpload(dir, 'folder')}
-      >
+      <DropdownMenuItem className={ITEM_CLASS} onClick={() => onPickUpload(dir, 'folder')}>
         <FolderUpIcon />
         Upload folder
       </DropdownMenuItem>
@@ -168,14 +164,7 @@ export function AddMenu({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        render={
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-10 shrink-0 md:size-8"
-            title="New or upload; files can also be dropped on a folder below"
-          />
-        }
+        render={<Button variant="ghost" size="icon" className="size-10 shrink-0 md:size-8" title="Add" />}
       >
         <PlusIcon />
       </DropdownMenuTrigger>
@@ -261,11 +250,7 @@ export function FileMenu({
               </DropdownMenuItem>
             ) : null}
             {downloadable && kind !== 'other' ? (
-              <DropdownMenuItem
-                className={ITEM_CLASS}
-                title={isDir && !path.split('/').includes('node_modules') ? 'Without .git and node_modules' : undefined}
-                onClick={() => void download(payload)}
-              >
+              <DropdownMenuItem className={ITEM_CLASS} onClick={() => void download(payload)}>
                 <DownloadIcon />
                 {isDir ? 'Download as zip' : 'Download'}
               </DropdownMenuItem>

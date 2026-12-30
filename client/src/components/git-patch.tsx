@@ -4,16 +4,19 @@ import { errorMessage, gitDiff, qk } from '@/api';
 import { Button } from '@/components/ui/button';
 import { CodeBlock, CodeBlockContent, CodeBlockLine } from '@/components/ui/code-block';
 import { Skeleton } from '@/components/ui/skeleton';
+import { WrapLinesButton } from '@/components/wrap-lines-button';
 import { cn } from '@/lib/utils';
+import { useWrapLines } from '@/lib/wrap-lines';
 
 export type GitFile = GitStatusResponse['files'][number];
 
 export function GitPatch({ diff, className }: { diff: GitDiffResponse; className?: string }) {
+  const wrap = useWrapLines();
   if (diff.patch === '') return <p className="text-muted-foreground text-xs">No textual diff.</p>;
   return (
     <>
       <CodeBlock size="sm">
-        <CodeBlockContent className={cn('max-h-80', className)}>
+        <CodeBlockContent wrap={wrap} className={cn('max-h-80', className)}>
           {diffLines(diff.patch).map(({ line, header }, index) => (
             <DiffLine key={index} line={line} header={header} />
           ))}
@@ -48,7 +51,18 @@ function DiffLine({ line, header }: { line: string; header: boolean }) {
 }
 
 /** What changed in one file of the status: its staged part, then the part not staged. */
-export function FileDiffs({ machineId, projectId, file }: { machineId: string; projectId: string; file: GitFile }) {
+export function FileDiffs({
+  machineId,
+  projectId,
+  file,
+  fullPage = false,
+}: {
+  machineId: string;
+  projectId: string;
+  file: GitFile;
+  /** The page around the diffs scrolls them and has the wrap button. */
+  fullPage?: boolean;
+}) {
   const untracked = file.index === '?' || file.worktree === '?';
   const staged = !untracked && file.index !== '.';
   const unstaged = !untracked && file.worktree !== '.';
@@ -57,9 +71,25 @@ export function FileDiffs({ machineId, projectId, file }: { machineId: string; p
   }
   return (
     <div className="flex min-w-0 flex-col gap-2 px-3 pb-3">
-      {staged ? <FileDiff machineId={machineId} projectId={projectId} path={file.path} staged label="Staged" /> : null}
+      {staged ? (
+        <FileDiff
+          machineId={machineId}
+          projectId={projectId}
+          path={file.path}
+          staged
+          label="Staged"
+          fullPage={fullPage}
+        />
+      ) : null}
       {unstaged ? (
-        <FileDiff machineId={machineId} projectId={projectId} path={file.path} staged={false} label="Not staged" />
+        <FileDiff
+          machineId={machineId}
+          projectId={projectId}
+          path={file.path}
+          staged={false}
+          label="Not staged"
+          fullPage={fullPage}
+        />
       ) : null}
     </div>
   );
@@ -71,12 +101,14 @@ function FileDiff({
   path,
   staged,
   label,
+  fullPage,
 }: {
   machineId: string;
   projectId: string;
   path: string;
   staged: boolean;
   label: string;
+  fullPage: boolean;
 }) {
   const queryClient = useQueryClient();
   const diff = useQuery({
@@ -91,7 +123,10 @@ function FileDiff({
 
   return (
     <div className="flex min-w-0 flex-col gap-1">
-      <div className="text-muted-foreground text-xs">{label}</div>
+      <div className="flex items-center justify-between gap-2 text-muted-foreground text-xs">
+        {label}
+        {!fullPage && diff.data && diff.data.patch !== '' ? <WrapLinesButton /> : null}
+      </div>
       {diff.isPending ? (
         <Skeleton className="h-24 w-full" />
       ) : diff.isError ? (
@@ -104,7 +139,7 @@ function FileDiff({
       ) : diff.data.patch === '' ? (
         <p className="text-muted-foreground text-xs">No changes left in this file. It may have just been committed.</p>
       ) : (
-        <GitPatch diff={diff.data} />
+        <GitPatch diff={diff.data} className={fullPage ? 'max-h-none' : undefined} />
       )}
     </div>
   );

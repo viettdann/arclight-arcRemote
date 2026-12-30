@@ -15,6 +15,7 @@ import {
   CodeIcon,
   DownloadIcon,
   EyeIcon,
+  FileDiffIcon,
   FileIcon,
   FileImageIcon,
   FileQuestionIcon,
@@ -29,7 +30,6 @@ import {
   SquareCheckIcon,
   SquareIcon,
   Trash2Icon,
-  WrapTextIcon,
   XIcon,
 } from 'lucide-react';
 import {
@@ -75,12 +75,14 @@ import { createDropdownMenuHandle } from '@/components/ui/dropdown-menu';
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from '@/components/ui/toast';
-import type { GitFile } from '@/components/git-patch';
+import { WrapLinesButton } from '@/components/wrap-lines-button';
+import { FileDiffs, type GitFile } from '@/components/git-patch';
 import { useFileUploads } from '@/hooks/use-file-uploads';
 import { type GitMark, gitMarksByPath, pathInProject } from '@/lib/git-marks';
 import { ancestorsOf, isAtOrUnder, joinPath, movedPath, nameOf, topmostPaths } from '@/lib/project-path';
 import { uploadBatchOfDrop, uploadBatchOfPicked } from '@/lib/upload-batch';
 import { cn } from '@/lib/utils';
+import { useWrapLines } from '@/lib/wrap-lines';
 
 const ROW_CLASS =
   'flex min-h-10 w-full min-w-0 items-center gap-2 select-none rounded-md pr-2 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-8';
@@ -265,7 +267,7 @@ function FilePanel({
   // Outlives `openPath` so the tree still shows which file was last viewed.
   const [selected, setSelected] = useState(initialPath);
   const [showSource, setShowSource] = useState(false);
-  const [wrap, setWrap] = useState(true);
+  const [showDiff, setShowDiff] = useState(false);
   // Bumped by Refresh so an open image is fetched again: the same URL would be served from memory.
   const [revision, setRevision] = useState(0);
   const treeRef = useRef<HTMLDivElement>(null);
@@ -331,6 +333,7 @@ function FilePanel({
     setOpenPath(path);
     setSelected(path);
     setShowSource(false);
+    setShowDiff(false);
   }, []);
   /** A plain click opens the row; with Ctrl, Cmd or Shift, or while picking, it picks it. */
   const clickRow = (event: MouseEvent, path: string, openRow: () => void) => {
@@ -353,7 +356,7 @@ function FilePanel({
   };
   const refresh = () => {
     setRevision((value) => value + 1);
-    void queryClient.invalidateQueries({ queryKey: qk.gitStatus(machineId, projectId) });
+    void queryClient.invalidateQueries({ queryKey: qk.git(machineId, projectId) });
     void queryClient.invalidateQueries({ queryKey: qk.files(machineId, projectId) });
   };
 
@@ -402,6 +405,9 @@ function FilePanel({
   const fileKind = openPath === null ? null : viewKindOf(openPath);
   // An older arcremote has no page route, so its HTML files show as source.
   const kind = fileKind === 'html' && !pageable ? 'text' : fileKind;
+  const changedFile = openPath === null ? undefined : changedFiles.get(openPath);
+  // A file with nothing left to compare, after a commit for one, goes back to its content.
+  const diffFile = showDiff ? changedFile : undefined;
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -437,7 +443,7 @@ function FilePanel({
                     variant="ghost"
                     size="icon"
                     className={TOOLBAR_BUTTON_CLASS}
-                    title="Stop selecting"
+                    title="Cancel"
                     onClick={stopPicking}
                   >
                     <XIcon />
@@ -474,7 +480,7 @@ function FilePanel({
                         variant="ghost"
                         size="icon"
                         className={TOOLBAR_BUTTON_CLASS}
-                        title="Select several files and folders"
+                        title="Select"
                         onClick={() => setPicking(true)}
                       >
                         <ListChecksIcon />
@@ -486,7 +492,7 @@ function FilePanel({
                       machineId={machineId}
                       projectId={projectId}
                       path=""
-                      title="Download this folder as a zip, without .git and node_modules"
+                      title="Download zip"
                       className={TOOLBAR_BUTTON_CLASS}
                     />
                   ) : null}
@@ -497,40 +503,41 @@ function FilePanel({
                     variant="ghost"
                     size="icon"
                     className="size-10 shrink-0 md:size-8"
-                    title="Back to the files"
+                    title="Back"
                     onClick={() => setOpenPath(null)}
                   >
                     <ArrowLeftIcon />
                   </Button>
                   <span className="min-w-0 flex-1 wrap-anywhere font-mono text-xs">{openPath}</span>
-                  {hasRenderedView(kind) ? (
+                  {changedFile ? (
+                    <Button
+                      variant={diffFile ? 'secondary' : 'ghost'}
+                      size="icon"
+                      className={TOOLBAR_BUTTON_CLASS}
+                      title="Diff"
+                      onClick={() => setShowDiff((value) => !value)}
+                    >
+                      <FileDiffIcon />
+                    </Button>
+                  ) : null}
+                  {hasRenderedView(kind) && !diffFile ? (
                     <Button
                       variant="ghost"
                       size="icon"
                       className="size-10 shrink-0 md:size-8"
-                      title={showSource ? 'Show the rendered page' : 'Show the source'}
+                      title={showSource ? 'Preview' : 'Source'}
                       onClick={() => setShowSource((value) => !value)}
                     >
                       {showSource ? <EyeIcon /> : <CodeIcon />}
                     </Button>
                   ) : null}
-                  {kind === 'text' || (hasRenderedView(kind) && showSource) ? (
-                    <Button
-                      variant={wrap ? 'secondary' : 'ghost'}
-                      size="icon"
-                      className="size-10 shrink-0 md:size-8"
-                      title={wrap ? 'Stop wrapping lines' : 'Wrap long lines'}
-                      onClick={() => setWrap((value) => !value)}
-                    >
-                      <WrapTextIcon />
-                    </Button>
-                  ) : null}
+                  {diffFile || kind === 'text' || (hasRenderedView(kind) && showSource) ? <WrapLinesButton /> : null}
                   {downloadable ? (
                     <DownloadButton
                       machineId={machineId}
                       projectId={projectId}
                       path={openPath}
-                      title="Download this file"
+                      title="Download"
                       className={TOOLBAR_BUTTON_CLASS}
                     />
                   ) : null}
@@ -582,7 +589,11 @@ function FilePanel({
                 onClickRow={clickRow}
               />
             </div>
-            {openPath !== null && kind !== null ? (
+            {diffFile ? (
+              <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain pt-3">
+                <FileDiffs machineId={machineId} projectId={projectId} file={diffFile} fullPage />
+              </div>
+            ) : openPath !== null && kind !== null ? (
               <FileView
                 key={openPath}
                 machineId={machineId}
@@ -590,7 +601,6 @@ function FilePanel({
                 path={openPath}
                 kind={kind}
                 showSource={showSource}
-                wrap={wrap}
                 revision={revision}
                 downloadable={downloadable}
                 onOpenFile={openFile}
@@ -975,7 +985,6 @@ function FileView({
   path,
   kind,
   showSource,
-  wrap,
   revision,
   downloadable,
   onOpenFile,
@@ -986,7 +995,6 @@ function FileView({
   path: string;
   kind: ViewKind;
   showSource: boolean;
-  wrap: boolean;
   revision: number;
   downloadable: boolean;
   onOpenFile: (path: string) => void;
@@ -1016,7 +1024,6 @@ function FileView({
       projectId={projectId}
       path={path}
       markdown={kind === 'markdown' && !showSource}
-      wrap={wrap}
       downloadable={downloadable}
       onOpenFile={onOpenFile}
       onBack={onBack}
@@ -1053,7 +1060,6 @@ function TextView({
   projectId,
   path,
   markdown,
-  wrap,
   downloadable,
   onOpenFile,
   onBack,
@@ -1062,11 +1068,11 @@ function TextView({
   projectId: string;
   path: string;
   markdown: boolean;
-  wrap: boolean;
   downloadable: boolean;
   onOpenFile: (path: string) => void;
   onBack: () => void;
 }) {
+  const wrap = useWrapLines();
   const file = useQuery({
     queryKey: qk.fileText(machineId, projectId, path),
     queryFn: () => readProjectTextFile(machineId, projectId, path),
@@ -1101,14 +1107,14 @@ function TextView({
                 machineId={machineId}
                 projectId={projectId}
                 path={path}
-                title="Download this file"
+                title="Download"
                 className="h-10 md:h-8"
               >
                 Download
               </DownloadButton>
             ) : null}
             <Button variant="outline" className="h-10 md:h-8" onClick={onBack}>
-              Back to the files
+              Back
             </Button>
           </div>
         </FileMessage>
