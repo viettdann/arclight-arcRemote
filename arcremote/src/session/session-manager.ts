@@ -439,6 +439,18 @@ export class SessionManager {
     return this.lives.get(sessionId)?.state ?? null;
   }
 
+  /** When the conversation last moved: a turn sent or finished here, or the transcript's `lastModified` when something else wrote it since. */
+  lastActivityOf(sessionId: string, lastModified: number): number {
+    const row = getWebSession(this.db, sessionId);
+    if (row === null || row.lastTurnAt === null) return lastModified;
+    // Claude Code writes to the transcript when its process closes too, which is no activity.
+    const writtenHere =
+      this.lives.has(sessionId) ||
+      this.exiting.has(sessionId) ||
+      (row.lastWriteMs !== null && lastModified <= row.lastWriteMs);
+    return writtenHere ? row.lastTurnAt : lastModified;
+  }
+
   /** True when the session is live or Claude Code's store has a transcript for it. */
   async exists(dir: string, sessionId: string): Promise<boolean> {
     if (this.lives.has(sessionId)) return true;

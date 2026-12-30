@@ -288,6 +288,7 @@ export const SessionSummary = z.object({
   kind: z.enum(['web', 'local']),
   summary: z.string(),
   customTitle: z.string().optional(),
+  /** When the conversation last moved, not when its transcript file was last written. */
   lastModified: z.number(),
   createdAt: z.number().optional(),
   gitBranch: z.string().optional(),

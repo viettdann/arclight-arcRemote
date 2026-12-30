@@ -178,7 +178,7 @@ export function sessionRoutes(deps: AppDeps): Hono {
       kind: webIds.has(s.sessionId) ? 'web' : 'local',
       summary: s.summary,
       customTitle: s.customTitle,
-      lastModified: s.lastModified,
+      lastModified: manager.lastActivityOf(s.sessionId, s.lastModified),
       createdAt: s.createdAt,
       gitBranch: s.gitBranch,
       tag: s.tag,

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.8
+
+### Fixed
+
+- A web session keeps its place in the session list when its idle process closes, or when it is renamed, tagged or archived. `lastModified` in `GET /projects/:pid/sessions` is now the time a turn was last sent or finished; it follows the transcript file only for terminal sessions and ones continued outside the app.
+
 ## 1.8.7
 
 ### Fixed

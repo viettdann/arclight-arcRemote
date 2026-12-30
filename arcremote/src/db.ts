@@ -12,12 +12,13 @@ import V2 from '../migrations/0001_create_claude_usage_samples.sql' with { type:
 import V3 from '../migrations/0002_create_task_events.sql' with { type: 'text' };
 import V4 from '../migrations/0003_add_web_sessions_turn_open.sql' with { type: 'text' };
 import V5 from '../migrations/0004_add_web_sessions_effort.sql' with { type: 'text' };
+import V6 from '../migrations/0005_add_web_sessions_last_turn_at.sql' with { type: 'text' };
 import { sdkClaudeCodeVersion } from './claude-bin';
 import * as schema from './schema';
 import { claudeUsageSamples, meta, projects, taskEvents, thinkingSummaries, webSessions } from './schema';
 
 /** Ordered output of `drizzle-kit generate`; `PRAGMA user_version` counts how many have run. Append only. */
-export const MIGRATIONS: readonly string[] = [V1, V2, V3, V4, V5];
+export const MIGRATIONS: readonly string[] = [V1, V2, V3, V4, V5, V6];
 
 export type ArcremoteDb = BunSQLiteDatabase<typeof schema> & { $client: Database };
 
@@ -169,6 +170,8 @@ export interface WebSession {
   createdAt: number;
   /** True from a send until its result; still true after a restart means the turn was cut off. */
   turnOpen: boolean;
+  /** When a turn was last sent or finished through this app; null until one was. */
+  lastTurnAt: number | null;
 }
 
 export function getWebSession(db: ArcremoteDb, sessionId: string): WebSession | null {
@@ -216,7 +219,15 @@ export function setWebSessionEffort(db: ArcremoteDb, sessionId: string, effort: 
 }
 
 export function setWebSessionLastWrite(db: ArcremoteDb, sessionId: string, lastWriteMs: number): void {
-  db.update(webSessions).set({ lastWriteMs }).where(eq(webSessions.sessionId, sessionId)).run();
+  db.update(webSessions)
+    // A row with no turn recorded keeps its previous write time as one, so a rename does not count as activity.
+    .set({ lastWriteMs, lastTurnAt: sql`coalesce(${webSessions.lastTurnAt}, ${webSessions.lastWriteMs})` })
+    .where(eq(webSessions.sessionId, sessionId))
+    .run();
+}
+
+export function setWebSessionLastTurn(db: ArcremoteDb, sessionId: string, lastTurnAt: number): void {
+  db.update(webSessions).set({ lastTurnAt }).where(eq(webSessions.sessionId, sessionId)).run();
 }
 
 export function setWebSessionTurnOpen(db: ArcremoteDb, sessionId: string, turnOpen: boolean): void {

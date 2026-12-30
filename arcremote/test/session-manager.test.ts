@@ -296,6 +296,30 @@ test('a send while an idle close is in progress goes to a fresh process', async 
   await manager.closeAll();
 });
 
+test('the transcript write of a closing process is not activity, and a later outside write is', async () => {
+  const { db, manager, processes, store } = setup();
+  const live = await manager.ensureLive(DIR, SID, { create: { permissionMode: 'default' } });
+  live.send('work', []);
+  const sentAt = getWebSession(db, SID)?.lastTurnAt ?? 0;
+  await Bun.sleep(5);
+  processes[0]?.emit({ type: 'result', subtype: 'success' });
+  processes[0]?.emit({ type: 'system', subtype: 'session_state_changed', state: 'idle' });
+  await delivered();
+  const finishedAt = getWebSession(db, SID)?.lastTurnAt ?? 0;
+  expect(finishedAt).toBeGreaterThan(sentAt);
+
+  const closedAt = finishedAt + IDLE_MS;
+  store.lastModified = closedAt;
+  manager.closeIdle(Date.now() + IDLE_MS + MINUTE);
+  await live.closed;
+  // The list can be read before the exit's stamp is stored.
+  expect(manager.lastActivityOf(SID, closedAt)).toBe(finishedAt);
+  await manager.closeAll();
+  expect(manager.lastActivityOf(SID, closedAt)).toBe(finishedAt);
+
+  expect(manager.lastActivityOf(SID, closedAt + MINUTE)).toBe(closedAt + MINUTE);
+});
+
 test('closeIdle waits for no subscriber, an idle state, no pending request and no live task, then stamps the exit', async () => {
   const { db, manager, processes, store } = setup();
   const live = await manager.ensureLive(DIR, SID, { create: { permissionMode: 'default' } });

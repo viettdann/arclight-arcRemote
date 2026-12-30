@@ -27,6 +27,7 @@ import {
   putTaskEvent,
   putThinkingSummary,
   setWebSessionEffort,
+  setWebSessionLastTurn,
   setWebSessionModel,
   setWebSessionPermissionMode,
   setWebSessionTurnOpen,
@@ -294,6 +295,7 @@ export class LiveSession {
     } as SDKUserMessage;
     this.first ??= text;
     this.activityAt = Date.now();
+    setWebSessionLastTurn(this.db, this.sessionId, this.activityAt);
     if (!this.turnOpen) setWebSessionTurnOpen(this.db, this.sessionId, true);
     this.turnOpen = true;
     // The CLI reports `running` only once it picks the turn up; until then the session must not look idle.
@@ -609,11 +611,12 @@ export class LiveSession {
         return;
       }
       case 'result':
+        setWebSessionLastTurn(this.db, this.sessionId, Date.now());
         if (this.turnOpen) setWebSessionTurnOpen(this.db, this.sessionId, false);
         this.turnOpen = false;
         this.log.append({ type: 'sdk', message });
         this.log.coalesce(message);
-        // The finished turn moved the transcript's summary and last-modified time.
+        // The finished turn moved the session's summary and its place in the list.
         this.onChange();
         return;
       case 'system':
@@ -702,7 +705,10 @@ export class LiveSession {
     }
     this.liveTasks = 0;
     // A turn cut by a crash already has its error result; the stored flag stays so a turn cut by a stop is reported when the session is reopened.
-    if (failure !== undefined && this.turnOpen) setWebSessionTurnOpen(this.db, this.sessionId, false);
+    if (failure !== undefined && this.turnOpen) {
+      setWebSessionTurnOpen(this.db, this.sessionId, false);
+      setWebSessionLastTurn(this.db, this.sessionId, Date.now());
+    }
     this.turnOpen = false;
     // After a crash its background shells and MCP servers are orphans; a deliberate close leaves what the user started with nohup alone.
     if (failure === undefined) this.resolveClosed();
