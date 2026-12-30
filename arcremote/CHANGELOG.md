@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.7
+
+### Fixed
+
+- arcremote deletes, on start, the settings, thinking summaries and task events it stored for sessions whose transcript is gone, such as those Claude Code cleaned up. Sessions used within Claude Code's `cleanupPeriodDays` (30 by default) are kept, and nothing is deleted when the transcripts cannot be read.
+
 ## 1.8.6
 
 ### Changed

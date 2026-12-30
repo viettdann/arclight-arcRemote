@@ -32,9 +32,7 @@ import type { AppDeps } from '../app';
 import {
   copyTaskEvents,
   copyThinkingSummaries,
-  deleteTaskEvents,
-  deleteThinkingSummaries,
-  deleteWebSession,
+  deleteSessionRows,
   getProject,
   getWebSession,
   insertWebSession,
@@ -278,9 +276,7 @@ export function sessionRoutes(deps: AppDeps): Hono {
     refuseWhileRunning(sid);
     await manager.live(sid)?.close();
     await deleteSession(sid, { dir: project.path });
-    deleteWebSession(db, sid);
-    deleteThinkingSummaries(db, sid);
-    deleteTaskEvents(db, sid);
+    deleteSessionRows(db, sid);
     manager.notifySessionsChanged(project.path);
     return c.json({ ok: true });
   });

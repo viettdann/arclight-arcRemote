@@ -5,7 +5,7 @@ import { basename, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { EffortLevel, PermissionMode, Project } from '@arcremote/shared/api';
 import { randomId, randomMachineId } from '@arcremote/shared/tunnel';
-import { and, asc, desc, eq, lt, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, isNull, lt, or, sql } from 'drizzle-orm';
 import { type BunSQLiteDatabase, drizzle } from 'drizzle-orm/bun-sqlite';
 import V1 from '../migrations/0000_init.sql' with { type: 'text' };
 import V2 from '../migrations/0001_create_claude_usage_samples.sql' with { type: 'text' };
@@ -223,8 +223,25 @@ export function setWebSessionTurnOpen(db: ArcremoteDb, sessionId: string, turnOp
   db.update(webSessions).set({ turnOpen }).where(eq(webSessions.sessionId, sessionId)).run();
 }
 
-export function deleteWebSession(db: ArcremoteDb, sessionId: string): void {
-  db.delete(webSessions).where(eq(webSessions.sessionId, sessionId)).run();
+/** Drops everything stored for a session; its transcript is Claude Code's and stays. */
+export function deleteSessionRows(db: ArcremoteDb, sessionId: string): void {
+  db.transaction((tx) => {
+    tx.delete(webSessions).where(eq(webSessions.sessionId, sessionId)).run();
+    tx.delete(thinkingSummaries).where(eq(thinkingSummaries.sessionId, sessionId)).run();
+    tx.delete(taskEvents).where(eq(taskEvents.sessionId, sessionId)).run();
+  });
+}
+
+/** Sessions neither created nor written by this app since `before`. */
+export function listWebSessionIdsUnusedSince(db: ArcremoteDb, before: number): string[] {
+  return db
+    .select({ sessionId: webSessions.sessionId })
+    .from(webSessions)
+    .where(
+      and(lt(webSessions.createdAt, before), or(isNull(webSessions.lastWriteMs), lt(webSessions.lastWriteMs, before))),
+    )
+    .all()
+    .map((row) => row.sessionId);
 }
 
 export interface ThinkingSummary {
@@ -261,10 +278,6 @@ export function copyThinkingSummaries(db: ArcremoteDb, fromSessionId: string, to
     sql`INSERT OR REPLACE INTO ${thinkingSummaries} (session_id, message_id, block_index, text)
         SELECT ${toSessionId}, message_id, block_index, text FROM ${thinkingSummaries} WHERE session_id = ${fromSessionId}`,
   );
-}
-
-export function deleteThinkingSummaries(db: ArcremoteDb, sessionId: string): void {
-  db.delete(thinkingSummaries).where(eq(thinkingSummaries.sessionId, sessionId)).run();
 }
 
 export type TaskEventMessage = Extract<
@@ -308,8 +321,4 @@ export function copyTaskEvents(db: ArcremoteDb, fromSessionId: string, toSession
     sql`INSERT INTO ${taskEvents} (session_id, task_id, subtype, message)
         SELECT ${toSessionId}, task_id, subtype, message FROM ${taskEvents} WHERE session_id = ${fromSessionId} ORDER BY id`,
   );
-}
-
-export function deleteTaskEvents(db: ArcremoteDb, sessionId: string): void {
-  db.delete(taskEvents).where(eq(taskEvents.sessionId, sessionId)).run();
 }

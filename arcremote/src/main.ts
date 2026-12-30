@@ -8,6 +8,7 @@ import { checkArcremoteDbUpgrade, getOrCreateMachineId, openDb } from './db';
 import { EMBEDDED_CLAUDE_MANIFEST, EMBEDDED_INSTALL_SCRIPT, embeddedText, syncInstallScript } from './embedded';
 import { CLAUDE_OWNER_ENV } from './child-env';
 import { findPidsByEnv, isAlive, readStarttime, stopPids } from './proc';
+import { deleteOrphanedSessionRows } from './session/orphaned-sessions';
 import { SessionManager, USAGE_TTL_MS } from './session/session-manager';
 import { TunnelClient } from './tunnel-client';
 import { applyUpdate, markArcremoteHealthy } from './update';
@@ -89,6 +90,14 @@ async function start(): Promise<void> {
     }
   } catch (error) {
     console.warn(`arcremote: could not look for processes left by an earlier run: ${describe(error)}`);
+  }
+
+  try {
+    // Before the tunnel starts, so no session can be continued while its row is being judged.
+    const deleted = await deleteOrphanedSessionRows(db);
+    if (deleted > 0) console.log(`arcremote: deleted the stored data of ${deleted} session(s) with no transcript left`);
+  } catch (error) {
+    console.warn(`arcremote: could not delete the stored data of sessions with no transcript: ${describe(error)}`);
   }
 
   const manager = new SessionManager({
