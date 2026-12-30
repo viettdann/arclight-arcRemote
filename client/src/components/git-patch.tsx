@@ -1,5 +1,5 @@
 import type { GitDiffResponse, GitStatusResponse } from '@arcremote/shared/api';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { errorMessage, gitDiff, qk } from '@/api';
 import { Button } from '@/components/ui/button';
 import { CodeBlock, CodeBlockContent, CodeBlockLine } from '@/components/ui/code-block';
@@ -78,9 +78,15 @@ function FileDiff({
   staged: boolean;
   label: string;
 }) {
+  const queryClient = useQueryClient();
   const diff = useQuery({
     queryKey: qk.gitDiff(machineId, projectId, path, staged),
-    queryFn: () => gitDiff(machineId, projectId, path, staged),
+    queryFn: async () => {
+      const result = await gitDiff(machineId, projectId, path, staged);
+      // An empty patch means the file changed after the status was read, by a commit for one, so its row is stale.
+      if (result.patch === '') void queryClient.invalidateQueries({ queryKey: qk.gitStatus(machineId, projectId) });
+      return result;
+    },
   });
 
   return (
@@ -95,6 +101,8 @@ function FileDiff({
             Try again
           </Button>
         </div>
+      ) : diff.data.patch === '' ? (
+        <p className="text-muted-foreground text-xs">No changes left in this file. It may have just been committed.</p>
       ) : (
         <GitPatch diff={diff.data} />
       )}
