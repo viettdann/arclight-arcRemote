@@ -1,17 +1,14 @@
 import { type ImageRef, imageOf, type ToolResult, type TranscriptImage } from '@arcremote/shared/session-reducer';
 import {
   AlarmClockIcon,
-  ArchiveIcon,
   BlocksIcon,
   BrainIcon,
-  ChevronsUpIcon,
   CircleStopIcon,
   FilePenLineIcon,
   FileTextIcon,
   GlobeIcon,
   LinkIcon,
   ListTreeIcon,
-  LoaderCircleIcon,
   MessageCircleQuestionMarkIcon,
   MessagesSquareIcon,
   PlugIcon,
@@ -37,7 +34,7 @@ import {
   CodeBlockLine,
   CodeBlockTitle,
 } from '@/components/ui/code-block';
-import { Marker, MarkerContent, MarkerIcon } from '@/components/ui/marker';
+import { Marker, MarkerContent } from '@/components/ui/marker';
 import { Message, MessageContent } from '@/components/ui/message';
 import {
   Trace,
@@ -906,6 +903,9 @@ export function formatTokens(tokens: number): string {
   return COMPACT_NUMBER.format(tokens);
 }
 
+// MarkerContent is flex-none in a separator, which clips a label wider than a phone.
+const COMPACTION_CONTENT_CLASS = 'group-data-[variant=separator]/marker:flex-initial';
+
 export const CompactionBlock = memo(function CompactionBlock({
   trigger,
   preTokens,
@@ -917,14 +917,21 @@ export const CompactionBlock = memo(function CompactionBlock({
   earlier?: { loading: boolean; error: string | null; load: () => void };
 }) {
   const details = [trigger, preTokens !== null ? `${formatTokens(preTokens)} tokens before` : null].filter(Boolean);
-  const label = `Conversation compacted${details.length > 0 ? ` (${details.join(', ')})` : ''}`;
+  const label = (
+    <>
+      Conversation compacted
+      {details.length > 0 ? (
+        <>
+          {' '}
+          <span className="inline-block">({details.join(', ')})</span>
+        </>
+      ) : null}
+    </>
+  );
   if (earlier === undefined) {
     return (
-      <Marker variant="separator">
-        <MarkerIcon>
-          <ArchiveIcon />
-        </MarkerIcon>
-        <MarkerContent>{label}</MarkerContent>
+      <Marker variant="separator" className="text-xs">
+        <MarkerContent className={COMPACTION_CONTENT_CLASS}>{label}</MarkerContent>
       </Marker>
     );
   }
@@ -937,14 +944,11 @@ export const CompactionBlock = memo(function CompactionBlock({
     <Marker
       variant="separator"
       render={<button type="button" disabled={earlier.loading} onClick={earlier.load} />}
-      className="cursor-pointer py-2 hover:text-foreground disabled:cursor-wait"
+      className="cursor-pointer py-2 text-xs hover:text-foreground disabled:cursor-wait"
     >
-      <MarkerIcon>{earlier.loading ? <LoaderCircleIcon className="animate-spin" /> : <ChevronsUpIcon />}</MarkerIcon>
-      <MarkerContent className="flex flex-col items-center">
+      <MarkerContent className={cn('flex flex-col items-center', COMPACTION_CONTENT_CLASS)}>
         <span>{label}</span>
-        <span className={cn('text-xs', earlier.error !== null ? 'text-destructive' : 'underline underline-offset-3')}>
-          {action}
-        </span>
+        <span className={earlier.error !== null ? 'text-destructive' : 'underline underline-offset-3'}>{action}</span>
       </MarkerContent>
     </Marker>
   );
