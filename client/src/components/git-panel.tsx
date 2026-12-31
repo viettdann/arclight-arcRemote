@@ -65,7 +65,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
 import { toast } from '@/components/ui/toast';
 import { clearStoredState, useStoredState } from '@/hooks/use-stored-state';
-import { pathInProject } from '@/lib/git-marks';
+import { gitMarkOf, pathInProject } from '@/lib/git-marks';
 import { cn } from '@/lib/utils';
 
 /** Runs one writing git command at a time for the whole panel; `done` is the toast shown when it succeeds. */
@@ -725,7 +725,7 @@ function Changes({
                   >
                     <ChevronRightIcon className={cn('size-4 shrink-0 transition-transform', isOpen && 'rotate-90')} />
                     <span className="min-w-0 flex-1 wrap-anywhere font-mono text-xs">{file.path}</span>
-                    <Badge variant="outline" className="font-mono">
+                    <Badge variant="outline" className={cn('font-mono', changeTone(file))}>
                       {changeLabel(file)}
                     </Badge>
                   </button>
@@ -857,6 +857,12 @@ function isStaged(file: GitFile): boolean {
 function isViewable(file: GitFile): boolean {
   const deleted = file.worktree === '.' ? file.index === 'D' : file.worktree === 'D' && file.index !== 'U';
   return !deleted && !file.path.endsWith('/');
+}
+
+function changeTone(file: GitFile): string {
+  const mark = gitMarkOf(file);
+  if (mark === 'new') return 'text-success';
+  return mark === 'conflict' || !isViewable(file) ? 'text-destructive' : 'text-warning';
 }
 
 function changeLabel(file: GitFile): string {

@@ -32,6 +32,7 @@ const BODY_CLAMP_LINES = 3;
 const STATUS_TONE: Record<string, string> = {
   A: 'bg-success/15 text-success',
   D: 'bg-destructive/10 text-destructive',
+  M: 'bg-warning/15 text-warning',
 };
 
 export function formatCommitDate(value: string, withTime = false): string {

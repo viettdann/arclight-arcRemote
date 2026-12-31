@@ -18,15 +18,8 @@ const TONE_TEXT: Record<Tone, string> = { ok: '', near: 'text-warning', full: 't
 // Shares of the point compaction starts at.
 const NEAR_SHARE = 0.6;
 const FULL_SHARE = 0.85;
-// Darkest first, so the largest category reads strongest in either theme.
-const SEGMENT_FILLS = [
-  'bg-foreground',
-  'bg-foreground/70',
-  'bg-foreground/50',
-  'bg-foreground/35',
-  'bg-foreground/25',
-  'bg-foreground/15',
-];
+// Strongest first, for the largest category.
+const SEGMENT_FILLS = ['bg-chart-5', 'bg-chart-4', 'bg-chart-3', 'bg-chart-2', 'bg-chart-1'];
 // `free` is the unused window, `buffer` the compaction reserve and `deferred` tool schemas kept out of the prompt.
 const NOT_IN_PROMPT = new Set(['free', 'buffer', 'deferred']);
 

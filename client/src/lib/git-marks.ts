@@ -4,7 +4,7 @@ export type GitMark = 'new' | 'modified' | 'conflict';
 
 const MARK_RANK: Record<GitMark, number> = { new: 0, modified: 1, conflict: 2 };
 
-function gitMarkOf({ index, worktree }: GitStatusResponse['files'][number]): GitMark {
+export function gitMarkOf({ index, worktree }: GitStatusResponse['files'][number]): GitMark {
   const xy = index + worktree;
   if (xy.includes('U') || xy === 'AA' || xy === 'DD') return 'conflict';
   // `.A` is a file added with intent-to-add; `AD` was staged, then deleted.

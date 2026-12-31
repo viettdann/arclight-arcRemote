@@ -42,6 +42,9 @@ function diffLines(patch: string): { line: string; header: boolean }[] {
 }
 
 function DiffLine({ line, header }: { line: string; header: boolean }) {
+  if (header && line.startsWith('@@')) {
+    return <CodeBlockLine className="bg-diff-hunk text-muted-foreground">{line}</CodeBlockLine>;
+  }
   if (header) return <CodeBlockLine className="text-muted-foreground">{line}</CodeBlockLine>;
   // The line component draws its own + and − markers, so the patch's first column is dropped to keep code aligned.
   if (line.startsWith('+')) return <CodeBlockLine variant="added">{line.slice(1)}</CodeBlockLine>;

@@ -118,7 +118,7 @@ export function ClaudeUsage({ machineId, online }: { machineId: string; online: 
       <CollapsibleTrigger render={<SidebarMenuButton className="h-10 md:h-8" />}>
         <Ring
           percent={left}
-          className={left !== null && left <= LOW_LEFT_PERCENT ? 'stroke-destructive' : 'stroke-foreground'}
+          className={left !== null && left <= LOW_LEFT_PERCENT ? 'stroke-destructive' : 'stroke-primary'}
         />
         <span className="min-w-0 flex-1 truncate">Claude usage</span>
         <span
@@ -140,7 +140,7 @@ export function ClaudeUsage({ machineId, online }: { machineId: string; online: 
           <Link
             to="/m/$machineId/usage"
             params={{ machineId }}
-            className="self-start py-1 underline-offset-2 hover:underline"
+            className="self-start py-1 text-link underline-offset-2 hover:underline"
             onClick={() => setOpenMobile(false)}
           >
             Usage history

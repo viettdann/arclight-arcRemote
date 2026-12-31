@@ -94,7 +94,7 @@ export const MARKDOWN_COMPONENTS: Components = {
     const url = typeof src === 'string' ? chatUrlOf(src) : '';
     if (url === null) {
       return (
-        <span className="inline-block bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-400 px-3 py-1 rounded text-sm">
+        <span className="inline-block bg-muted text-muted-foreground px-3 py-1 rounded text-sm">
           [Image blocked: {alt || 'No description'}]
         </span>
       );
@@ -103,7 +103,7 @@ export const MARKDOWN_COMPONENTS: Components = {
       return <img src={url} alt={alt ?? ''} className="max-h-64 max-w-full rounded-lg border object-contain" />;
     }
     return (
-      <a href={url} target="_blank" rel="noreferrer noopener" className="wrap-anywhere underline">
+      <a href={url} target="_blank" rel="noreferrer noopener" className="wrap-anywhere text-link underline">
         {alt || url}
       </a>
     );
@@ -112,12 +112,12 @@ export const MARKDOWN_COMPONENTS: Components = {
     const href = typeof props.href === 'string' ? chatUrlOf(props.href) : props.href;
     if (href === null) {
       return (
-        <span title={`Blocked URL: ${props.href}`} className="text-gray-500">
+        <span title={`Blocked URL: ${props.href}`} className="text-muted-foreground">
           {props.children} [blocked]
         </span>
       );
     }
-    return <defaultComponents.a {...props} href={href} />;
+    return <defaultComponents.a {...props} href={href} className="text-link" />;
   },
 };
 
@@ -571,8 +571,20 @@ function editLines(name: string, input: unknown, result: ToolResult): EditLine[]
 
 const DIFF_ROW_CLASS: Record<DiffLine['kind'], string> = {
   same: '',
-  added: 'bg-success/15',
-  removed: 'bg-destructive/10',
+  added: 'bg-diff-added',
+  removed: 'bg-diff-removed',
+};
+
+const DIFF_NUMBER_CLASS: Record<DiffLine['kind'], string> = {
+  same: 'text-muted-foreground',
+  added: 'bg-diff-added-number',
+  removed: 'bg-diff-removed-number',
+};
+
+const DIFF_MARK_CLASS: Record<DiffLine['kind'], string> = {
+  same: '',
+  added: 'text-success',
+  removed: 'text-destructive',
 };
 
 const DIFF_MARK: Record<DiffLine['kind'], string> = { same: ' ', added: '+', removed: '−' };
@@ -636,21 +648,26 @@ function EditDiff({ path, lines }: { path: string; lines: EditLine[] }) {
                 <tr key={index} className={DIFF_ROW_CLASS[line.kind]}>
                   {numbered ? (
                     <>
-                      <td className="w-px select-none whitespace-nowrap px-2 text-right align-top text-muted-foreground tabular-nums max-sm:hidden">
+                      <td
+                        className={cn(
+                          'w-px select-none whitespace-nowrap px-2 text-right align-top tabular-nums max-sm:hidden',
+                          DIFF_NUMBER_CLASS[line.kind],
+                        )}
+                      >
                         {line.oldNo ?? ''}
                       </td>
-                      <td className="w-px select-none whitespace-nowrap px-2 text-right align-top text-muted-foreground tabular-nums">
+                      <td
+                        className={cn(
+                          'w-px select-none whitespace-nowrap px-2 text-right align-top tabular-nums',
+                          DIFF_NUMBER_CLASS[line.kind],
+                        )}
+                      >
                         {line.kind === 'removed' ? <span className="sm:hidden">{line.oldNo}</span> : null}
                         {line.newNo ?? ''}
                       </td>
                     </>
                   ) : null}
-                  <td
-                    className={cn(
-                      'w-4 select-none pl-1 text-center align-top',
-                      line.kind === 'removed' ? 'text-destructive' : 'text-muted-foreground',
-                    )}
-                  >
+                  <td className={cn('w-4 select-none pl-1 text-center align-top', DIFF_MARK_CLASS[line.kind])}>
                     {DIFF_MARK[line.kind]}
                   </td>
                   <td className="whitespace-pre-wrap py-px pr-3 pl-1 wrap-anywhere">{line.text || '\n'}</td>

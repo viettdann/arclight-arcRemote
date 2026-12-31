@@ -25,8 +25,8 @@ import {
 } from '@/lib/claude-usage-history';
 import { cn } from '@/lib/utils';
 
-// One neutral hue, light to dark, for 1-20% up to 81-100%.
-const RAMP = ['bg-foreground/15', 'bg-foreground/30', 'bg-foreground/45', 'bg-foreground/65', 'bg-foreground/85'];
+// For 1-20% up to 81-100%.
+const RAMP = ['bg-chart-1', 'bg-chart-2', 'bg-chart-3', 'bg-chart-4', 'bg-chart-5'];
 
 const HATCH: CSSProperties = {
   backgroundImage: 'repeating-linear-gradient(135deg, var(--color-border) 0 2px, transparent 2px 7px)',
@@ -158,7 +158,7 @@ function FiveHourSection({ report, now }: { report: ClaudeFiveHourReport | null;
             {baseline > 0 ? (
               <div
                 title={`Before the first read: ${Math.round(baseline)}%`}
-                className="flex shrink-0 items-center justify-center overflow-hidden bg-foreground/20 text-[10px] tabular-nums"
+                className="flex shrink-0 items-center justify-center overflow-hidden bg-chart-1 text-[10px] tabular-nums"
                 style={{ width: `${baseline}%` }}
               >
                 {baseline >= 6 ? `${Math.round(baseline)}%` : null}
@@ -173,7 +173,7 @@ function FiveHourSection({ report, now }: { report: ClaudeFiveHourReport | null;
                   title={`${clock(slot.from)} – ${clock(slot.to)}: +${Math.round(slot.gain)}%`}
                   className={cn(
                     'flex shrink-0 items-center justify-center overflow-hidden text-[10px] text-background tabular-nums',
-                    index % 2 === 0 ? 'bg-foreground/60' : 'bg-foreground/75',
+                    index % 2 === 0 ? 'bg-chart-4' : 'bg-chart-5',
                   )}
                   style={{ width: `${width}%` }}
                 >

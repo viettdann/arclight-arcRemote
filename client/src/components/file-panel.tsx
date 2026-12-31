@@ -1203,7 +1203,7 @@ function MarkdownFile({
       if (target === '') return <span className="underline">{children}</span>;
       if (target !== null) {
         return (
-          <button type="button" className="text-left underline" onClick={() => onOpenFile(target)}>
+          <button type="button" className="text-left text-link underline" onClick={() => onOpenFile(target)}>
             {children}
           </button>
         );
@@ -1211,7 +1211,7 @@ function MarkdownFile({
       // An in-page anchor has no page to land on in this viewer.
       if (typeof href !== 'string' || href.startsWith('#')) return <span className="underline">{children}</span>;
       return (
-        <a href={href} target="_blank" rel="noreferrer noopener" className="wrap-anywhere underline">
+        <a href={href} target="_blank" rel="noreferrer noopener" className="wrap-anywhere text-link underline">
           {children}
         </a>
       );
