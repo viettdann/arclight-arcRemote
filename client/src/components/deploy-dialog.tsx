@@ -1,6 +1,15 @@
 import { DEPLOY_PROMPT_MAX_CHARS, type DeployResponse, type DeployRun, type Project } from '@arcremote/shared/api';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronRightIcon, RocketIcon } from 'lucide-react';
+import {
+  ChevronRightIcon,
+  CircleAlertIcon,
+  CircleCheckIcon,
+  CircleStopIcon,
+  CircleXIcon,
+  LoaderCircleIcon,
+  type LucideIcon,
+  RocketIcon,
+} from 'lucide-react';
 import { type FormEvent, useEffect, useState } from 'react';
 import {
   ApiError,
@@ -404,17 +413,27 @@ function DeployReady({
   );
 }
 
+const RUN_MARK: Record<DeployRun['state'], { icon: LucideIcon; iconClass: string; text?: string }> = {
+  running: { icon: LoaderCircleIcon, iconClass: 'animate-spin text-muted-foreground' },
+  succeeded: { icon: CircleCheckIcon, iconClass: 'text-success', text: 'text-success' },
+  failed: { icon: CircleXIcon, iconClass: 'text-destructive', text: 'text-destructive' },
+  stopped: { icon: CircleStopIcon, iconClass: 'text-muted-foreground' },
+  interrupted: { icon: CircleAlertIcon, iconClass: 'text-muted-foreground' },
+};
+
 function LastRun({ run }: { run: DeployRun | null }) {
-  const failed = run?.state === 'failed';
+  if (run === null) return <span className="min-w-0 flex-1 text-muted-foreground text-sm">{runLabel(run)}</span>;
+  const { icon: Icon, iconClass, text } = RUN_MARK[run.state];
   return (
-    <div className="flex min-w-0 flex-1 flex-col text-sm">
-      <span className={cn(failed && 'text-destructive', run === null && 'text-muted-foreground')}>{runLabel(run)}</span>
-      {run ? (
+    <div className="flex min-w-0 flex-1 gap-2 text-sm">
+      <Icon className={cn('mt-0.5 size-4 shrink-0', iconClass)} />
+      <div className="flex min-w-0 flex-col">
+        <span className={cn('font-medium', text)}>{runLabel(run)}</span>
         <span className="text-muted-foreground text-xs">
           {new Date(run.startedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
           {run.finishedAt === null ? '' : ` · ${formatDuration(run.finishedAt - run.startedAt)}`}
         </span>
-      ) : null}
+      </div>
     </div>
   );
 }
