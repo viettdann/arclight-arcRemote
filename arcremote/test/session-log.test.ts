@@ -6,6 +6,7 @@ import {
   reduceSession,
   reduceSessionBatch,
   type SessionState,
+  type TranscriptItem,
 } from '@arcremote/shared/session-reducer';
 import { openDb, putTaskEvent, type TaskEventMessage } from '../src/db';
 import { type HistoryReaders, loadHistory } from '../src/session/history';
@@ -110,6 +111,11 @@ function isStream(event: LogEvent): boolean {
   return event.type === 'sdk' && event.message.type === 'stream_event';
 }
 
+// Only a view that saw the block stream has its draft key; a coalesced replay never does.
+function withoutDraftKey(item: TranscriptItem): TranscriptItem {
+  return item.kind === 'thinking' ? { ...item, draftKey: undefined } : item;
+}
+
 test('a replay after coalescing reduces to the same items as the uncoalesced stream', () => {
   const log = new SessionLog();
   const delivered: LogEvent[] = [];
@@ -122,7 +128,7 @@ test('a replay after coalescing reduces to the same items as the uncoalesced str
 
     const full = reduceAll(delivered);
     const replayed = reduceAll(log.since(0));
-    expect(replayed.items).toEqual(full.items);
+    expect(replayed.items.map(withoutDraftKey)).toEqual(full.items.map(withoutDraftKey));
     // While blocks are still arriving, a reload must also restore the half-written ones.
     expect(replayed.drafts).toEqual(full.drafts);
     if (log.lastSeq === 24) {
