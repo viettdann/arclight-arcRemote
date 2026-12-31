@@ -99,6 +99,13 @@ test('a single pass builds the transcript, the open draft and the tool result', 
   expect(state.lastSeq).toBe(events.length);
 });
 
+test('a finished thinking block keeps the key it streamed under', () => {
+  const thinkingDraft = events.findIndex((event) => event.type === 'sdk' && event.message.type === 'assistant');
+  const [streamed] = Object.keys(reduceAll(initialSessionState, events.slice(0, thinkingDraft)).drafts);
+  expect(streamed).toBeDefined();
+  expect(reduceAll(initialSessionState, events).items[1]).toMatchObject({ kind: 'thinking', draftKey: streamed });
+});
+
 test('a user message appended by arcremote and echoed by the CLI appears once', () => {
   const state = reduceAll(initialSessionState, events);
   expect(state.items.filter((item) => item.kind === 'user')).toEqual([

@@ -1,6 +1,7 @@
 import type { Draft, SessionState, ToolResult, TranscriptItem } from '@arcremote/shared/session-reducer';
 import { Link } from '@tanstack/react-router';
-import { memo, type ReactNode, useEffect, useMemo, useRef } from 'react';
+import { memo, type MouseEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { formatResetsAt } from '@/components/claude-usage';
 import { buttonVariants } from '@/components/ui/button';
 import {
@@ -27,6 +28,7 @@ import {
   TextBlock,
   ThinkingBlock,
   ToolBlock,
+  traceTriggerOf,
   UserBlock,
 } from './blocks';
 import { draftTaskEntry, type TaskEntry } from './task-entries';
@@ -100,7 +102,7 @@ interface EntryBlockProps {
   earlier?: EarlierHistory;
 }
 
-// One component for a streaming block and the item that replaces it, so a tool row the user opened stays open across the swap.
+// One component for a streaming block and the item that replaces it, so a row the user opened stays open across the swap.
 // The reducer keeps an item's object identity across updates, so an unchanged block skips rendering entirely.
 const EntryBlock = memo(function EntryBlock({ item, draft, result, running, task, advisor, earlier }: EntryBlockProps) {
   if (draft) {
@@ -141,9 +143,10 @@ const EntryBlock = memo(function EntryBlock({ item, draft, result, running, task
 
 type Entry = { key: string; item: TranscriptItem } | { key: string; draft: Draft };
 
-// A tool call keeps one key from its streaming draft to its item; other blocks have nothing shared to key on.
+// Tool calls and thinking keep one key from the streaming draft to the item; a new key would remount the row and shut it.
 function itemEntry(item: TranscriptItem): Entry {
-  return { key: item.kind === 'tool' ? `tool:${item.toolUseId}` : item.id, item };
+  if (item.kind === 'tool') return { key: `tool:${item.toolUseId}`, item };
+  return { key: (item.kind === 'thinking' ? item.draftKey : undefined) ?? item.id, item };
 }
 
 function draftEntry(key: string, draft: Draft): Entry {
@@ -191,16 +194,56 @@ const EntryRow = memo(function EntryRow({ id, ...props }: EntryBlockProps & { id
 // The scroller's default `scrollEdgeThreshold`.
 const FOLLOW_EDGE_PX = 8;
 
-/** `lastUserId` is the newest user message: a new one jumps to the end and resumes following, wherever the view was. */
-function FollowingViewport({
-  lastUserId,
-  answered,
-  children,
-}: {
+function atEnd(viewport: HTMLElement): boolean {
+  return viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= FOLLOW_EDGE_PX;
+}
+
+function inView(row: Element, viewport: HTMLElement): boolean {
+  const rowRect = row.getBoundingClientRect();
+  const viewRect = viewport.getBoundingClientRect();
+  return rowRect.bottom > viewRect.top && rowRect.top < viewRect.bottom;
+}
+
+interface FollowingProps {
+  /** The newest user message: a new one jumps to the end and resumes following, wherever the view was. */
   lastUserId: string | undefined;
   /** Whether anything on the main thread follows that message. */
   answered: boolean;
   children: ReactNode;
+}
+
+/** Follows the end of the transcript, except while a row the user opened is being read. */
+function FollowingScroller({ lastUserId, answered, children }: FollowingProps) {
+  const [opened, setOpened] = useState<{ row: Element; lastUserId: string | undefined } | null>(null);
+  const reading = opened !== null && opened.lastUserId === lastUserId ? opened.row : null;
+  return (
+    <MessageScrollerProvider autoScroll={reading === null} defaultScrollPosition="end">
+      <MessageScroller className="min-h-0 flex-1">
+        <FollowingViewport
+          lastUserId={lastUserId}
+          answered={answered}
+          reading={reading}
+          onReadingChange={(row) => setOpened(row && { row, lastUserId })}
+        >
+          {children}
+        </FollowingViewport>
+        {/* Flushed so the scroller already follows again when its own click handler, which runs next, scrolls. */}
+        <MessageScrollerButton className="size-10" onClick={() => flushSync(() => setOpened(null))} />
+      </MessageScroller>
+    </MessageScrollerProvider>
+  );
+}
+
+function FollowingViewport({
+  lastUserId,
+  answered,
+  reading,
+  onReadingChange,
+  children,
+}: FollowingProps & {
+  /** The row the user opened last, while it holds the view in place. */
+  reading: Element | null;
+  onReadingChange: (row: Element | null) => void;
 }) {
   const { scrollToEnd } = useMessageScroller();
   const seenUserId = useRef(lastUserId);
@@ -213,10 +256,21 @@ function FollowingViewport({
   }, [lastUserId, answered, scrollToEnd]);
   // Any wheel or touch stops the scroller following; one that leaves the view at the end may scroll nothing, so no scroll event would resume it.
   const resumeAtEnd = (event: { currentTarget: HTMLDivElement }) => {
+    if (reading !== null) return;
     const viewport = event.currentTarget;
     requestAnimationFrame(() => {
-      if (viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= FOLLOW_EDGE_PX) scrollToEnd();
+      if (atEnd(viewport)) scrollToEnd();
     });
+  };
+  const onRowClick = (event: MouseEvent<HTMLDivElement>) => {
+    const click = traceTriggerOf(event);
+    const row = click?.trigger.parentElement;
+    if (!click || !row) return;
+    if (click.opening) {
+      // The scroller leaves its following mode only on user scroll input, and offers no call for it.
+      event.currentTarget.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+      onReadingChange(row);
+    } else if (reading !== null && row.contains(reading)) onReadingChange(null);
   };
   return (
     <MessageScrollerViewport
@@ -227,6 +281,22 @@ function FollowingViewport({
         if (event.deltaY > 0) resumeAtEnd(event);
       }}
       onTouchEnd={resumeAtEnd}
+      onClickCapture={onRowClick}
+      onTransitionEnd={(event) => {
+        // A row opened at the bottom unfolds below the edge; brought into view once, then left alone.
+        if (
+          reading !== null &&
+          event.propertyName === 'height' &&
+          (event.target as Element).parentElement === reading
+        ) {
+          reading.scrollIntoView({ block: 'nearest' });
+        }
+      }}
+      onScroll={(event) => {
+        if (reading !== null && atEnd(event.currentTarget) && !inView(reading, event.currentTarget)) {
+          onReadingChange(null);
+        }
+      }}
     >
       {children}
     </MessageScrollerViewport>
@@ -431,16 +501,11 @@ export function Transcript({
             ) : empty ? (
               <PromptHint commands={commands} />
             ) : (
-              <MessageScrollerProvider autoScroll defaultScrollPosition="end">
-                <MessageScroller className="min-h-0 flex-1">
-                  <FollowingViewport lastUserId={lastUserId} answered={mainItems.at(-1)?.id !== lastUserId}>
-                    <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-3 px-3 py-4">
-                      {renderScope(MAIN, live, true)}
-                    </MessageScrollerContent>
-                  </FollowingViewport>
-                  <MessageScrollerButton className="size-10" />
-                </MessageScroller>
-              </MessageScrollerProvider>
+              <FollowingScroller lastUserId={lastUserId} answered={mainItems.at(-1)?.id !== lastUserId}>
+                <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-3 px-3 py-4">
+                  {renderScope(MAIN, live, true)}
+                </MessageScrollerContent>
+              </FollowingScroller>
             )}
             {loaded && connection === 'reconnecting' ? (
               <div role="status" className="shrink-0 px-3 py-1.5 text-center text-muted-foreground text-xs">

@@ -21,7 +21,7 @@ import {
   UsersIcon,
   WrenchIcon,
 } from 'lucide-react';
-import { createContext, memo, type ReactNode, use, useState } from 'react';
+import { createContext, memo, type MouseEvent, type ReactNode, use, useState } from 'react';
 import { type Components, defaultComponents, Streamdown } from 'streamdown';
 import { DiffStats, PathLabel } from '@/components/file-labels';
 import { Bubble, BubbleContent } from '@/components/ui/bubble';
@@ -172,13 +172,6 @@ function resultParts(content: unknown): { text: string; images: TranscriptImage[
 function clip(text: string): { shown: string; hidden: number } {
   if (text.length <= OUTPUT_CHAR_LIMIT) return { shown: text, hidden: 0 };
   return { shown: text.slice(0, OUTPUT_CHAR_LIMIT), hidden: text.length - OUTPUT_CHAR_LIMIT };
-}
-
-/** Open while `active`, shut once it ends; a click overrides that until `active` changes again. */
-function useFollowOpen(active: boolean): [boolean, (open: boolean) => void] {
-  const [override, setOverride] = useState<{ active: boolean; open: boolean } | null>(null);
-  const open = override !== null && override.active === active ? override.open : active;
-  return [open, (next) => setOverride({ active, open: next })];
 }
 
 /** A streaming tool call carries its input as partial JSON text; it parses only once complete. */
@@ -845,7 +838,14 @@ export function QuestionBlock({ input, result, running }: Omit<ToolProps, 'name'
   );
 }
 
-/** A run of consecutive thinking and tool rows folded into one line; open while the turn is still adding to it. A run of one shows its row bare. */
+/** The control of the trace row a click landed on, and whether that click opens it; read in the capture phase, before the row toggles. */
+export function traceTriggerOf(event: MouseEvent): { trigger: Element; opening: boolean } | null {
+  const trigger =
+    event.target instanceof Element ? event.target.closest('[data-slot=trace-collapsible-trigger]') : null;
+  return trigger && { trigger, opening: trigger.getAttribute('aria-expanded') !== 'true' };
+}
+
+/** A run of consecutive thinking and tool rows folded into one line; open while the turn is still adding to it, until the user opens or shuts it or a row in it. A run of one shows its row bare. */
 export function ActivityGroup({
   entries,
   active,
@@ -856,14 +856,23 @@ export function ActivityGroup({
   active: boolean;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useFollowOpen(active);
+  const [chosen, setChosen] = useState<boolean | null>(null);
+  const [openedBare, setOpenedBare] = useState(false);
   const failed = entries.filter((entry) => entry.failed).length;
   // Same tree for one row and for many, so React keeps the rows mounted when a second one arrives.
   const solo = entries.length === 1;
+  // A row opened while it was alone stays bare: a header arriving above it would push what is being read.
+  const bare = solo || openedBare;
+  const onRowClick = (event: MouseEvent) => {
+    const click = traceTriggerOf(event);
+    if (click === null) return;
+    setChosen(true);
+    setOpenedBare(click.opening && bare);
+  };
   return (
     <Trace>
-      <TraceCollapsible open={solo || open} onOpenChange={setOpen}>
-        {solo ? null : (
+      <TraceCollapsible open={bare || (chosen ?? active)} onOpenChange={setChosen}>
+        {bare ? null : (
           <TraceCollapsibleTrigger className={TRIGGER_CLASS}>
             <TraceLine status={active ? 'running' : undefined}>
               <TraceIcon>
@@ -874,7 +883,10 @@ export function ActivityGroup({
             </TraceLine>
           </TraceCollapsibleTrigger>
         )}
-        <TraceCollapsibleContent className={solo ? 'm-0 border-l-0 p-0' : 'flex flex-col gap-2'}>
+        <TraceCollapsibleContent
+          className={cn('flex flex-col gap-2', bare && 'm-0 border-l-0 p-0')}
+          onClickCapture={onRowClick}
+        >
           {children}
         </TraceCollapsibleContent>
       </TraceCollapsible>

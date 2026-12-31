@@ -21,7 +21,12 @@ interface ItemBase {
 export type TranscriptItem =
   | (ItemBase & { kind: 'user'; text: string; images: TranscriptImage[] })
   | (ItemBase & { kind: 'text'; text: string })
-  | (ItemBase & { kind: 'thinking'; text: string })
+  | (ItemBase & {
+      kind: 'thinking';
+      text: string;
+      /** The key of the draft it streamed as, when this view saw one. */
+      draftKey?: string;
+    })
   | (ItemBase & { kind: 'tool'; toolUseId: string; name: string; input: unknown })
   | (ItemBase & { kind: 'error'; text: string })
   | (ItemBase & { kind: 'rate_limit'; window: string | null; resetsAt: number | null })
@@ -320,7 +325,15 @@ function reduceAssistant(state: SessionState, id: string, parent: string | null,
       const text = str(block.text) ?? '';
       if (text !== '') added.push({ kind: 'text', id: itemId, parentToolUseId: parent, text });
     } else if (block.type === 'thinking') {
-      added.push({ kind: 'thinking', id: itemId, parentToolUseId: parent, text: str(block.thinking) ?? '' });
+      const item: TranscriptItem = {
+        kind: 'thinking',
+        id: itemId,
+        parentToolUseId: parent,
+        text: str(block.thinking) ?? '',
+      };
+      const key = draftKey(parent, messageId, start + offset);
+      if (state.drafts[key] !== undefined) item.draftKey = key;
+      added.push(item);
     } else if (block.type === 'tool_use' || block.type === 'server_tool_use' || block.type === 'mcp_tool_use') {
       added.push({
         kind: 'tool',
