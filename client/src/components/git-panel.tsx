@@ -51,6 +51,7 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { CommitDetailDialog, formatCommitDate } from '@/components/commit-detail-dialog';
+import { DeployButton } from '@/components/deploy-dialog';
 import { FilePanelProvider, useOpenFilePanel } from '@/components/file-panel';
 import { FileDiffs, type GitFile } from '@/components/git-patch';
 import {
@@ -266,6 +267,7 @@ function GitPanel({
                   ) : (
                     <RepositorySetup machineId={machineId} projectId={projectId} isRepository busy={busy} act={act} />
                   )}
+                  <DeployButton machineId={machineId} projectId={projectId} />
                 </div>
               ) : (
                 <p className="rounded-lg border p-3 text-muted-foreground text-sm">

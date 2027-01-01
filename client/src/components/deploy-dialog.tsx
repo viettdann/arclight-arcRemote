@@ -17,6 +17,7 @@ import {
   errorMessage,
   generateDeploy,
   getDeploy,
+  listProjects,
   qk,
   runDeploy,
   saveDeploy,
@@ -66,14 +67,63 @@ export function DeployDialog({
   );
 }
 
-function DeployBody({ machineId, projectId }: { machineId: string; projectId: string }) {
-  const [editing, setEditing] = useState(false);
-  const deploy = useQuery({
+/** The git panel's way into the dialog, showing how the last run went. */
+export function DeployButton({ machineId, projectId }: { machineId: string; projectId: string }) {
+  const [open, setOpen] = useState(false);
+  const projects = useQuery({ queryKey: qk.projects(machineId), queryFn: () => listProjects(machineId) });
+  const project = projects.data?.find((entry) => entry.id === projectId);
+  // The open dialog polls the same cache entry.
+  const deploy = useDeploy(machineId, projectId, !open);
+
+  if (!project || isDeployOutdated(deploy.error)) return null;
+  return (
+    <>
+      <Button
+        variant="outline"
+        className="h-10 w-full min-w-0 justify-start md:h-8"
+        title="Open deploy"
+        onClick={() => setOpen(true)}
+      >
+        <RocketIcon />
+        Deploy
+        {deploy.data ? <RunSummary deploy={deploy.data} /> : null}
+      </Button>
+      <DeployDialog machineId={machineId} project={project} open={open} onOpenChange={setOpen} />
+    </>
+  );
+}
+
+function RunSummary({ deploy: { script, lastRun } }: { deploy: DeployResponse }) {
+  const mark = lastRun === null ? null : RUN_MARK[lastRun.state];
+  return (
+    <span className="ml-auto flex min-w-0 items-center gap-1.5 font-normal text-muted-foreground text-xs">
+      {mark ? <mark.icon className={cn('size-3.5 shrink-0', mark.iconClass)} /> : null}
+      <span className="truncate">
+        {lastRun === null && script === null ? 'No script yet' : runLabel(lastRun)}
+        {lastRun === null || lastRun.state === 'running' ? '' : ` · ${formatRunStart(lastRun)}`}
+      </span>
+    </span>
+  );
+}
+
+function useDeploy(machineId: string, projectId: string, enabled = true) {
+  return useQuery({
     queryKey: qk.deploy(machineId, projectId),
     queryFn: () => getDeploy(machineId, projectId),
+    enabled,
     refetchInterval: ({ state: { data } }) =>
       data?.lastRun?.state === 'running' || data?.generation?.state === 'running' ? RUNNING_POLL_MS : false,
   });
+}
+
+/** An arcremote older than the deploy routes answers with its plain 404. */
+function isDeployOutdated(error: Error | null): boolean {
+  return error instanceof ApiError && error.code === 'not_found';
+}
+
+function DeployBody({ machineId, projectId }: { machineId: string; projectId: string }) {
+  const [editing, setEditing] = useState(false);
+  const deploy = useDeploy(machineId, projectId);
 
   // A script Claude wrote while this dialog was closed waits in the form, which then stays open when it is stopped.
   if (deploy.data?.generation && !editing) setEditing(true);
@@ -87,12 +137,12 @@ function DeployBody({ machineId, projectId }: { machineId: string; projectId: st
         </div>
       );
     }
-    // An arcremote older than the deploy routes answers with its plain 404.
-    const outdated = deploy.error instanceof ApiError && deploy.error.code === 'not_found';
     return (
       <div className="flex min-w-0 flex-col items-start gap-3">
         <p className="break-words text-destructive text-sm">
-          {outdated ? 'Update arcremote on this machine to deploy from here.' : errorMessage(deploy.error)}
+          {isDeployOutdated(deploy.error)
+            ? 'Update arcremote on this machine to deploy from here.'
+            : errorMessage(deploy.error)}
         </p>
         <Button variant="outline" className="h-10 md:h-8" onClick={() => deploy.refetch()}>
           Try again
@@ -430,12 +480,16 @@ function LastRun({ run }: { run: DeployRun | null }) {
       <div className="flex min-w-0 flex-col">
         <span className={cn('font-medium', text)}>{runLabel(run)}</span>
         <span className="text-muted-foreground text-xs">
-          {new Date(run.startedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
+          {formatRunStart(run)}
           {run.finishedAt === null ? '' : ` · ${formatDuration(run.finishedAt - run.startedAt)}`}
         </span>
       </div>
     </div>
   );
+}
+
+function formatRunStart(run: DeployRun): string {
+  return new Date(run.startedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 }
 
 function runLabel(run: DeployRun | null): string {
